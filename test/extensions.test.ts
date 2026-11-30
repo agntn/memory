@@ -339,6 +339,31 @@ describe("memory extensions", () => {
     expect(prepareArguments!(numeric)).toBe(numeric);
   });
 
+  it("parses Pi copies and fields sent as JSON text and leaves other text to validation", () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    const tools = piTools();
+    const remember = tool(tools, "memory_remember").prepareArguments!;
+    const supersede = tool(tools, "memory_supersede").prepareArguments!;
+    const call = { namespace: "research", profile: "project", content: "fact" };
+    const copies = [{ namespace: "research", profile: "shared" }];
+    const fields = { author: "Aei" };
+    const native = { ...call, copies, fields };
+    const broken = { ...call, copies: "[{namespace: research}]" };
+    const misshapen = { ...call, fields: '["author"]' };
+
+    expect(
+      remember({ ...call, copies: JSON.stringify(copies), fields: JSON.stringify(fields) }),
+    ).toEqual(native);
+    expect(supersede({ ...call, oldMemoryId: "mem-1", fields: JSON.stringify(fields) })).toEqual({
+      ...call,
+      oldMemoryId: "mem-1",
+      fields,
+    });
+    expect(remember(native)).toBe(native);
+    expect(remember(broken)).toBe(broken);
+    expect(remember(misshapen)).toBe(misshapen);
+  });
+
   it("binds Pi operational tools from its agent-local scope file", async () => {
     const agentDir = mkdtempSync(join(tmpdir(), "agntn-memory-pi-"));
     mkdirSync(join(agentDir, "agntn"), { recursive: true });
