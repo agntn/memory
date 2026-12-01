@@ -201,7 +201,7 @@ Without `locked`, you get the same 18 tools as MCP, Pi, and OMP. That's for an a
 
 With a profile set, writes carry your `sessionId`, and the model can't pass its own. Scope and session come from your code, never environment variables. No Claude Code session hides in your chat app.
 
-Reads run right away, but every write waits for your code's approval. Your model shouldn't rewrite what you remember on its own. Approve one with `toolApproval: { memory_remember: "approved" }` on `generateText`.
+Reads run right away, but every write waits for your code's approval. Your model shouldn't rewrite what you remember on its own. `toolApproval: { memory_remember: "approved" }` on `generateText` lets every `memory_remember` in that run through. Other writes need their own key.
 
 Running inside a Worker? The Memory binding is already in `env`. Hand it over and the API token gets the day off. That's one less secret to rotate.
 
