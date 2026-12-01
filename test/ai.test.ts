@@ -198,7 +198,38 @@ describe("@agntn/memory/ai", () => {
     ).rejects.toThrow(/sessionId/);
   });
 
-  it("runs a bound write through generateText and refuses the model's own session", async () => {
+  it("asks before every tool that isn't a read", () => {
+    const asking = Object.entries(createMemoryAiTools())
+      .filter(([, tool]) => tool.needsApproval === true)
+      .map(([name]) => name);
+
+    expect(asking).toEqual(
+      createMemoryTools()
+        .filter((tool) => tool.effect !== "read")
+        .map((tool) => tool.name),
+    );
+    expect(asking).toContain("memory_remember");
+    expect(asking).not.toContain("memory_recall");
+  });
+
+  it("stops a write at an approval request before anything reaches Cloudflare", async () => {
+    const requests = stubService();
+
+    const run = await generateText({
+      model: scriptedModel("memory_remember", [{ content: "Prefers short answers." }]),
+      prompt: "Remember what this user prefers.",
+      tools: createMemoryAiTools({ namespace: "support", profile: "user-42" }),
+      stopWhen: isStepCount(2),
+    });
+
+    expect(run.steps[0]?.content.map((part) => part.type)).toEqual([
+      "tool-call",
+      "tool-approval-request",
+    ]);
+    expect(requests).toEqual([]);
+  });
+
+  it("runs an approved write through generateText and refuses the model's own session", async () => {
     const requests = stubService();
     const model = scriptedModel("memory_remember", [
       { content: "Prefers short answers." },
@@ -209,6 +240,7 @@ describe("@agntn/memory/ai", () => {
       model,
       prompt: "Remember what this user prefers.",
       tools: createMemoryAiTools({ namespace: "support", profile: "user-42", sessionId: "chat-7" }),
+      toolApproval: { memory_remember: "approved" },
       stopWhen: isStepCount(3),
     });
 
