@@ -150,8 +150,7 @@ describe("tool schemas", () => {
     const visibility = sharedShape(sharedSchemas.recallVisibilityParameters);
     expect(visibility.memoryId?.pattern).toBeTruthy();
     expect(visibility.query?.max).toBe(MAX_TOOL_QUERY_CHARACTERS);
-    expect(visibility.timeoutSeconds?.min).toBe(1);
-    expect(visibility.timeoutSeconds?.max).toBe(300);
+    expect(visibility.timeoutSeconds).toMatchObject({ optional: true, min: 1, max: 300 });
 
     const ingest = sharedShape(sharedSchemas.ingestParameters);
     expect(ingest.messages?.max).toBe(cloudflareMemoryLimits.ingestMessages);

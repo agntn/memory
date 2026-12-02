@@ -433,6 +433,26 @@ describe("recall visibility", () => {
     expect(request.signal?.aborted).toBe(true);
   });
 
+  it("waits five minutes when the call names no timeout", async () => {
+    vi.useFakeTimers();
+    const request = stubPendingRecall();
+
+    const pending = memoryToolExecutors.waitForRecall({
+      namespace: "recall-default-timeout",
+      profile: "agent",
+      memoryId: "mem-saved",
+      query: "stored before timeout",
+    });
+    await vi.waitFor(() => expect(request.signal).toBeDefined());
+    const rejection = expect(pending).rejects.toThrow("within 300000 ms after 1 attempt.");
+    await vi.advanceTimersByTimeAsync(290_000);
+    expect(request.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await rejection;
+
+    expect(request.signal?.aborted).toBe(true);
+  });
+
   it("forwards host cancellation into an in-flight recall", async () => {
     const request = stubPendingRecall();
     const controller = new AbortController();

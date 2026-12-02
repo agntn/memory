@@ -117,11 +117,13 @@ const recallCheckParameters = {
     minLength: 1,
     maxLength: MAX_TOOL_QUERY_CHARACTERS,
   }),
-  timeoutSeconds: Type.Integer({
-    description: memoryFieldDescriptions.recallVisibilityTimeout,
-    minimum: 1,
-    maximum: MAX_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS,
-  }),
+  timeoutSeconds: Type.Optional(
+    Type.Integer({
+      description: memoryFieldDescriptions.recallVisibilityTimeout,
+      minimum: 1,
+      maximum: MAX_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS,
+    }),
+  ),
 };
 
 export const namespaceParameters = Type.Object({ namespace: namespaceName }, closed);

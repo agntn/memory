@@ -28,7 +28,11 @@ import {
   stampMemoryContent,
   withRepositoryField,
 } from "./memory-fields.ts";
-import { memoryToolMeta, memoryToolProgress } from "./memory-tool-contract.ts";
+import {
+  DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS,
+  memoryToolMeta,
+  memoryToolProgress,
+} from "./memory-tool-contract.ts";
 import type * as MemoryTools from "./memory-tools.ts";
 import type { MemoryToolResult, ProfileParams } from "./memory-tools.types.ts";
 import { toolErrorMessage } from "./tool-errors.ts";
@@ -151,16 +155,21 @@ export function hostSessionId(harness: string, host: unknown): string | undefine
 /**
  * Report a long call: one line at the start, then the elapsed share of its timeout every 30 s.
  *
- * @param name - Tool being called.
+ * @param spec - Tool being called, read for whether it takes `timeoutSeconds`.
  * @param params - Validated arguments, read for `timeoutSeconds`.
  * @param context - Call context whose `progress` the host draws.
  * @returns {() => void} Stops the timer once the call settles.
  */
-function startProgress(name: MemoryToolName, params: object, context: ToolCallContext): () => void {
+function startProgress(spec: MemoryToolSpec, params: object, context: ToolCallContext): () => void {
   const { progress } = context;
-  const message: string | undefined = (memoryToolProgress as Partial<Record<string, string>>)[name];
+  const message: string | undefined = (memoryToolProgress as Partial<Record<string, string>>)[
+    spec.name
+  ];
   if (progress === undefined || message === undefined) return () => undefined;
-  const timeoutSeconds: unknown = (params as { timeoutSeconds?: unknown }).timeoutSeconds;
+  const timeoutSeconds: unknown = Object.hasOwn(spec.input.properties, "timeoutSeconds")
+    ? ((params as { timeoutSeconds?: unknown }).timeoutSeconds ??
+      DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS)
+    : undefined;
   if (typeof timeoutSeconds !== "number") {
     progress(message);
     return () => undefined;
@@ -283,7 +292,7 @@ async function runMemoryTool(
   surface: MemoryToolOptions,
 ): Promise<MemoryToolResult> {
   const params = scopedParams(spec, input, context.host, surface);
-  const stopProgress = startProgress(spec.name, params, context);
+  const stopProgress = startProgress(spec, params, context);
   let tools: typeof MemoryTools | undefined;
   try {
     tools = await loadExecutors();
