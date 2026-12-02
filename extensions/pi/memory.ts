@@ -15,7 +15,7 @@ import {
   type RouteHost,
   unmappedChannelNotice,
 } from "../shared/memory-ingest-routes.ts";
-import { createTurnIngest, type TurnContext } from "../shared/memory-ingest-turns.ts";
+import { createTurnIngest, messageText, type TurnContext } from "../shared/memory-ingest-turns.ts";
 import { configuredRedactionShapes, loadRedactor, type Redactor } from "../shared/redaction.ts";
 import { createMissingNamespaces } from "../shared/memory-missing-namespaces.ts";
 import { openBotDatabasePath } from "../shared/memory-openbot.ts";
@@ -35,6 +35,7 @@ import {
   renderToolResult,
 } from "../shared/tui.ts";
 import { memoryToolMeta } from "../shared/memory-tool-contract.ts";
+import { createTypedCommands, type TypedCommands } from "./typed-commands.ts";
 
 /*
  * Render a finished call.
@@ -122,6 +123,22 @@ function routeHost(ctx: ExtensionContext): RouteHost {
 }
 
 /**
+ * A user message Pi expanded from a template or skill, put back as the command typed.
+ *
+ * @param message - The message Pi finished.
+ * @param commands - Commands typed and not yet seen expanded.
+ * @returns {unknown} The message, its text swapped when a command fits.
+ */
+function asTyped(message: unknown, commands: TypedCommands): unknown {
+  if (typeof message !== "object" || message === null) return message;
+  const { role, content } = message as { role?: unknown; content?: unknown };
+  if (role !== "user") return message;
+  const text = messageText(content);
+  const typed = commands.original(text);
+  return typed === text ? message : { ...message, content: typed };
+}
+
+/**
  * Feed the conversation to `memory_ingest` every `every` turns and once more on shutdown.
  *
  * @param pi - Pi's extension API.
@@ -167,9 +184,17 @@ function ingestEveryTurns(pi: ExtensionAPI, options: IngestRouterOptions, every:
     namespaces.forget(namespace);
     ingest.created(namespace);
   });
+  const commands = createTypedCommands();
+  pi.on("input", (event) => {
+    if (event.streamingBehavior === undefined) commands.clear();
+    commands.typed(event.text, pi.getCommands());
+  });
+  pi.on("agent_end", () => {
+    commands.clear();
+  });
   pi.on("message_end", async (event, ctx) => {
     redactor ??= await loadRedactor(shapes);
-    ingest.add(router.route(event.message, routeHost(ctx)));
+    ingest.add(router.route(asTyped(event.message, commands), routeHost(ctx)));
   });
   pi.on("turn_end", (_event, ctx) => {
     ingest.turn(turnContext(ctx));

@@ -42,10 +42,11 @@ afterEach(() => {
 });
 
 /* Load the Pi extension and keep the event handlers it registers. */
-function loadPi(): Map<string, Handler> {
+function loadPi(commands: readonly object[] = []): Map<string, Handler> {
   const handlers = new Map<string, Handler>();
   piMemoryExtension({
     registerTool() {},
+    getCommands: () => commands,
     on(event: string, handler: Handler) {
       handlers.set(event, handler);
     },
@@ -768,6 +769,45 @@ describe("Pi turn ingest", () => {
     ).toEqual(["check it", "Headers are fine."]);
   });
 
+  it("ingests the command typed, not the template or skill Pi expanded it into", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "tidy.md");
+    writeFileSync(template, "---\ndescription: Tidy\n---\nAlways tidy $1 first.\n");
+    const handlers = loadPi([
+      { name: "tidy", source: "prompt", sourceInfo: { path: template } },
+      { name: "skill:review", source: "skill", sourceInfo: { path: "/skills/review/SKILL.md" } },
+    ]);
+    const input = handlers.get("input")!;
+    const messageEnd = handlers.get("message_end")!;
+    const said = (content: string) => messageEnd({ message: { role: "user", content } }, ctx);
+
+    try {
+      await input({ text: "/tidy handled" }, ctx);
+      await input({ text: "/tidy notes" }, ctx);
+      await input({ text: "/skill:review the diff", streamingBehavior: "followUp" }, ctx);
+      await input({ text: "/tidy plans", streamingBehavior: "steer" }, ctx);
+      await said("Always tidy notes first.");
+      await said("just a note");
+      await said('<skill name="review" location="/skills/review/SKILL.md">\nBe strict.\n</skill>');
+      await handlers.get("agent_end")!({ messages: [] }, ctx);
+      await said("Always tidy plans first.");
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["/tidy notes", "just a note", "/skill:review the diff", "Always tidy plans first."]);
+  });
+
   it("sends a refused batch again on the next try", async () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
@@ -848,6 +888,8 @@ describe("Pi turn ingest", () => {
         "session_start",
         "before_agent_start",
         "tool_result",
+        "input",
+        "agent_end",
         "message_end",
         "turn_end",
         "session_shutdown",
@@ -1023,7 +1065,7 @@ describe("Pi turn ingest", () => {
         ["c0", null],
         ["c1", { namespace: "puzzles", profile: "gsmg" }],
       ]);
-      expect(loadPi().size).toBe(6);
+      expect(loadPi().size).toBe(8);
     } finally {
       rmSync(piDir, { recursive: true, force: true });
     }
