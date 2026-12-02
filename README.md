@@ -6,13 +6,10 @@ Give an agent a way to remember facts between conversations. `@agntn/memory` pro
 
 ## Try it
 
-You need Node.js 26 or newer and pnpm. Install from a clone. The package may not be available on npm yet.
+You need Node.js 26 or newer and pnpm. Install the published package from npm:
 
 ```bash
-git clone https://github.com/agntn/memory.git
-cd memory
-pnpm install
-pnpm build
+pnpm add @agntn/memory
 ```
 
 Check the provider registry without credentials:
@@ -28,6 +25,15 @@ Expected output:
 ```
 
 Importing the package doesn't register providers. Call `registerAll()` explicitly, or construct a provider directly. Registration only sets up the registry. It doesn't connect to a backend.
+
+To build from source instead:
+
+```bash
+git clone https://github.com/agntn/memory.git
+cd memory
+pnpm install
+pnpm build
+```
 
 ## Remember and recall
 
