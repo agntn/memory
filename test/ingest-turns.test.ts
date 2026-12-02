@@ -729,6 +729,45 @@ describe("Pi turn ingest", () => {
     ]);
   });
 
+  it("leaves the assistant's lines between tool calls out of Pi's ingest", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const handlers = loadPi();
+    const messageEnd = handlers.get("message_end")!;
+
+    await messageEnd({ message: { role: "user", content: "check it", timestamp: 0 } }, ctx);
+    const narration = [
+      { type: "text", text: "First I check the raw headers." },
+      { type: "toolCall", id: "t", name: "read", arguments: {} },
+    ];
+    await messageEnd(
+      { message: { role: "assistant", content: narration, stopReason: "toolUse", timestamp: 1 } },
+      ctx,
+    );
+    await messageEnd({ message: { role: "toolResult", content: "headers", timestamp: 2 } }, ctx);
+    await messageEnd(
+      {
+        message: {
+          role: "assistant",
+          content: "Headers are fine.",
+          stopReason: "stop",
+          timestamp: 3,
+        },
+      },
+      ctx,
+    );
+    await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["check it", "Headers are fine."]);
+  });
+
   it("sends a refused batch again on the next try", async () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
@@ -1395,6 +1434,17 @@ describe("Pi turn ingest", () => {
     const sizes = chunks.map(({ content }) => new TextEncoder().encode(content).length);
     expect(Math.max(...sizes)).toBeLessThanOrEqual(32_768);
     expect(chunks.every(({ content }) => content.endsWith("\n\nauthor: rheatwoen"))).toBe(true);
+  });
+
+  it("skips what the assistant says between tool calls, keeping its answer", () => {
+    const content = [
+      { type: "text", text: "Before committing, I check the raw headers." },
+      { type: "toolCall", id: "t", name: "read", arguments: {} },
+    ];
+    expect(ingestMessages({ role: "assistant", content, stopReason: "toolUse" })).toEqual([]);
+    expect(ingestMessages({ role: "assistant", content: "Done.", stopReason: "stop" })).toEqual([
+      { role: "assistant", content: "Done." },
+    ]);
   });
 
   it("drops a timestamp past year 9999 instead of a message the service refuses", () => {

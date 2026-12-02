@@ -123,15 +123,17 @@ function isoTimestamp(timestamp: unknown): { timestamp?: string } {
 
 /**
  * Ingest messages for one host message, signed by `author` alone: other fields came back as facts.
+ * Text before a tool call came back as instructions, so only the answer goes.
  *
  * @param message - A Pi or OMP agent message.
  * @param author - Profile of whoever wrote it, when the host knows.
- * @returns {IngestMessage[]} Nothing for tool results, custom messages and empty text.
+ * @returns {IngestMessage[]} Nothing for tool results, custom messages, empty or interim text.
  */
 export function ingestMessages(message: unknown, author?: string): IngestMessage[] {
   if (typeof message !== "object" || message === null) return [];
-  const { role, content, timestamp } = message as Record<string, unknown>;
+  const { role, content, timestamp, stopReason } = message as Record<string, unknown>;
   if (role !== "user" && role !== "assistant") return [];
+  if (stopReason === "toolUse") return [];
   const text = messageText(content).trim();
   if (text === "") return [];
   const at = isoTimestamp(timestamp);
