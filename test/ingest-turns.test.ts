@@ -795,8 +795,9 @@ describe("Pi turn ingest", () => {
       await input({ text: "/tidy plans", streamingBehavior: "steer" }, ctx);
       await said("Always tidy notes first.");
       await said("just a note");
-      await said('<skill name="review" location="/skills/review/SKILL.md">\nBe strict.\n</skill>');
-      await handlers.get("agent_end")!({ messages: [] }, ctx);
+      await said(
+        '<skill name="review" location="/skills/review/SKILL.md">\nBe strict.\n</skill>\n\nthe diff',
+      );
       await said("Always tidy plans first.");
       await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
     } finally {
@@ -805,7 +806,36 @@ describe("Pi turn ingest", () => {
 
     expect(
       scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
-    ).toEqual(["/tidy notes", "just a note", "/skill:review the diff", "Always tidy plans first."]);
+    ).toEqual(["/tidy notes", "just a note", "/skill:review the diff", "/tidy plans"]);
+  });
+
+  it("keeps the last 16 commands, so one that never expanded falls out", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "tidy.md");
+    writeFileSync(template, "Always tidy $1 first.\n");
+    const handlers = loadPi([{ name: "tidy", source: "prompt", sourceInfo: { path: template } }]);
+    const input = handlers.get("input")!;
+    const typed = "Always tidy notes first.\n";
+
+    try {
+      await input({ text: "/tidy notes" }, ctx);
+      for (let index = 0; index < 16; index += 1) await input({ text: `/tidy n${index}` }, ctx);
+      await handlers.get("message_end")!({ message: { role: "user", content: typed } }, ctx);
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["Always tidy notes first."]);
   });
 
   it("pairs a steer that overtakes a follow-up with its own arguments", async () => {
@@ -892,8 +922,8 @@ describe("Pi turn ingest", () => {
 
     try {
       await handlers.get("input")!({ text: "/say fix it", streamingBehavior: "followUp" }, ctx);
-      await messageEnd({ message: { role: "user", content: "something else" } }, ctx);
-      await messageEnd({ message: { role: "user", content: "fix it" } }, ctx);
+      await messageEnd({ message: { role: "user", content: "something else\n" } }, ctx);
+      await messageEnd({ message: { role: "user", content: "fix it\n" } }, ctx);
       await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
     } finally {
       rmSync(prompts, { recursive: true, force: true });
@@ -985,7 +1015,6 @@ describe("Pi turn ingest", () => {
         "before_agent_start",
         "tool_result",
         "input",
-        "agent_end",
         "message_end",
         "turn_end",
         "session_shutdown",
@@ -1161,7 +1190,7 @@ describe("Pi turn ingest", () => {
         ["c0", null],
         ["c1", { namespace: "research", profile: "project" }],
       ]);
-      expect(loadPi().size).toBe(8);
+      expect(loadPi().size).toBe(7);
     } finally {
       rmSync(piDir, { recursive: true, force: true });
     }

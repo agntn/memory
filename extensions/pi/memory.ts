@@ -186,11 +186,7 @@ function ingestEveryTurns(pi: ExtensionAPI, options: IngestRouterOptions, every:
   });
   const commands = createTypedCommands();
   pi.on("input", (event) => {
-    if (event.streamingBehavior === undefined) commands.clear();
     commands.typed(event.text, pi.getCommands());
-  });
-  pi.on("agent_end", () => {
-    commands.clear();
   });
   pi.on("message_end", async (event, ctx) => {
     redactor ??= await loadRedactor(shapes);
