@@ -55,7 +55,7 @@ function templateHoles(text: string, shape: TemplateShape): string[] | undefined
  *
  * @param path - The template's file.
  * @param args - The arguments typed after the command.
- * @returns {((text: string) => Fit) | undefined} The test, or nothing when the file won't read.
+ * @returns {((text: string) => Fit) | undefined} The test, or nothing for a bare template.
  */
 function templateFit(path: string, args: string): ((text: string) => Fit) | undefined {
   let literals: string[];
@@ -64,6 +64,7 @@ function templateFit(path: string, args: string): ((text: string) => Fit) | unde
   } catch {
     return undefined;
   }
+  if (literals.every((literal) => literal.trim() === "")) return undefined;
   if (literals.length === 1) return (text) => (text.trim() === literals[0] ? 2 : 0);
   const shape = { first: literals[0]!, middle: literals.slice(1, -1), last: literals.at(-1)! };
   return (text) => {

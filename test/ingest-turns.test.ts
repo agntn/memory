@@ -847,6 +847,34 @@ describe("Pi turn ingest", () => {
     ).toEqual(["/tidy plans", "/skill:review the docs", "/tidy notes", "/skill:review the diff"]);
   });
 
+  it("leaves a template that is all placeholders to the text it expands into", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "say.md");
+    writeFileSync(template, "$@\n");
+    const handlers = loadPi([{ name: "say", source: "prompt", sourceInfo: { path: template } }]);
+    const messageEnd = handlers.get("message_end")!;
+
+    try {
+      await handlers.get("input")!({ text: "/say fix it", streamingBehavior: "followUp" }, ctx);
+      await messageEnd({ message: { role: "user", content: "something else" } }, ctx);
+      await messageEnd({ message: { role: "user", content: "fix it" } }, ctx);
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["something else", "fix it"]);
+  });
+
   it("sends a refused batch again on the next try", async () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
