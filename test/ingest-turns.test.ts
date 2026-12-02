@@ -1057,13 +1057,13 @@ describe("Pi turn ingest", () => {
       mkdirSync(join(piDir, "agntn"), { recursive: true });
       writeFileSync(
         join(piDir, "agntn", "memory.json"),
-        JSON.stringify({ openbotChannels: { c0: null, c1: "puzzles/gsmg" } }),
+        JSON.stringify({ openbotChannels: { c0: null, c1: "research/project" } }),
       );
       vi.stubEnv("PI_CODING_AGENT_DIR", piDir);
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "");
       expect([...configuredPiOpenBotChannels()]).toEqual([
         ["c0", null],
-        ["c1", { namespace: "puzzles", profile: "gsmg" }],
+        ["c1", { namespace: "research", profile: "project" }],
       ]);
       expect(loadPi().size).toBe(8);
     } finally {
@@ -1074,10 +1074,10 @@ describe("Pi turn ingest", () => {
   it("sends each message to its own fallback when the project's namespace is missing", async () => {
     const ingest = vi
       .spyOn(memoryToolExecutors, "ingest")
-      .mockRejectedValueOnce(new MemoryNotFoundError("namespace 'puzzles' not found", 404))
+      .mockRejectedValueOnce(new MemoryNotFoundError("namespace 'research' not found", 404))
       .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
     const turns = createTurnIngest(50);
-    const project = { namespace: "puzzles", profile: "gsmg" };
+    const project = { namespace: "research", profile: "project" };
     turns.add([
       {
         scope: project,
@@ -1098,7 +1098,7 @@ describe("Pi turn ingest", () => {
         params.messages.map(({ content }) => content),
       ]),
     ).toEqual([
-      ["puzzles/gsmg", ["from Ori", "from Mira"]],
+      ["research/project", ["from Ori", "from Mira"]],
       ["rheatwoen/oritwoen", ["from Ori"]],
       ["rheatwoen/miratwoen", ["from Mira"]],
     ]);
@@ -1264,7 +1264,7 @@ describe("Pi turn ingest", () => {
         "ssh://git@github.com/agntn/memory.git",
         "git@github.com-aei:agntn/memory.git",
         "https://gitlab.com/Group/Sub/My_Repo.git",
-        "https://0123abcd.artifacts.cloudflare.net/git/puzzles/gsmg.git",
+        "https://0123abcd.artifacts.cloudflare.net/git/research/project.git",
         "/home/ori/Projekty/memory",
         "file:///home/ori/agntn/memory",
         "https://github.com/agntn",
@@ -1275,7 +1275,7 @@ describe("Pi turn ingest", () => {
       { namespace: "agntn", profile: "memory" },
       { namespace: "agntn", profile: "memory" },
       { namespace: "sub", profile: "my-repo" },
-      { namespace: "puzzles", profile: "gsmg" },
+      { namespace: "research", profile: "project" },
       undefined,
       undefined,
       undefined,
@@ -1415,7 +1415,7 @@ describe("Pi turn ingest", () => {
       mkdirSync(join(piDir, "agntn"), { recursive: true });
       writeFileSync(
         join(piDir, "agntn", "memory.json"),
-        JSON.stringify({ openbotChannels: { c1: "puzzles/gsmg" } }),
+        JSON.stringify({ openbotChannels: { c1: "research/project" } }),
       );
       vi.stubEnv("PI_CODING_AGENT_DIR", piDir);
       ingest.mockClear();
@@ -1426,8 +1426,8 @@ describe("Pi turn ingest", () => {
       );
       await mapped.get("session_shutdown")!({ reason: "quit" }, rhea);
       expect(scoped(ingest).map(([params]) => `${params.namespace}/${params.profile}`)).toEqual([
-        "puzzles/gsmg",
-        "default/puzzles",
+        "research/project",
+        "default/research",
       ]);
       expect(await loadPi().get("before_agent_start")!({}, rhea)).toBeUndefined();
 
