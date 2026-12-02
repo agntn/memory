@@ -33,6 +33,9 @@ export const ISO_INSTANT_PATTERN =
   "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:\\d{2})$";
 export const MAX_TOOL_QUERY_CHARACTERS = 1_024;
 export const MAX_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS = 300;
+/** Recall check wait when the call names none. */
+export const DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS =
+  MAX_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS;
 export const SERVICE_GENERATED_UNTRUSTED = "service-generated-untrusted";
 export const MEMORY_SUMMARY_TRUST_GUIDANCE =
   "The service writes each summary itself, so the result marks summaries once, above the records; the stored content is what was written. Use full content for state decisions.";
@@ -251,8 +254,7 @@ export const memoryFieldDescriptions = {
     "Exact content the existing replacement must carry before the old memory can be deleted. Field lines stamped after it may follow.",
   recallVisibilityQuery:
     "The exact natural-language query the caller will use to retrieve this memory, in English like any recall query.",
-  recallVisibilityTimeout:
-    "Maximum seconds to poll before returning a timeout. The host may cancel earlier, and the check never writes or deletes memory.",
+  recallVisibilityTimeout: `Maximum seconds to poll before returning a timeout. Defaults to ${DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS}. The host may cancel earlier, and the check never writes or deletes memory.`,
   thinkingLevel:
     "Retrieval breadth. Higher levels search more candidates and take longer. Defaults to low.",
   responseLength: "Requested length of the prose answer. Defaults to medium.",

@@ -31,6 +31,7 @@ import {
   MEMORY_ID_PATTERN,
   ISO_INSTANT_PATTERN,
   MAX_TOOL_QUERY_CHARACTERS,
+  DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS,
   MAX_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS,
   SERVICE_GENERATED_UNTRUSTED,
   MAX_TOOL_EXPAND,
@@ -711,11 +712,21 @@ function assertRecallVisibility(params: RecallVisibilityParams): void {
       `Recall visibility query must not exceed ${MAX_TOOL_QUERY_CHARACTERS} UTF-8 bytes`,
     );
   }
-  if (!validRecallTimeout(params.timeoutSeconds)) {
+  if (params.timeoutSeconds !== undefined && !validRecallTimeout(params.timeoutSeconds)) {
     throw new Error(
       `Recall visibility timeout must be an integer between 1 and ${MAX_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS} seconds`,
     );
   }
+}
+
+/**
+ * The caller's wait, or the default one when the call names none.
+ *
+ * @param params - Recall check arguments.
+ * @returns {number} Milliseconds to poll.
+ */
+function recallTimeoutMilliseconds(params: RecallVisibilityParams): number {
+  return (params.timeoutSeconds ?? DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS) * 1_000;
 }
 
 function abortError(signal: AbortSignal): unknown {
@@ -845,7 +856,7 @@ async function waitForRecallCandidate(
   assertRecallVisibility(params);
   const recall = requireCapability(profile, "recall");
   const get = stored ? undefined : requireCapability(profile, "get");
-  const timeoutMilliseconds = params.timeoutSeconds * 1_000;
+  const timeoutMilliseconds = recallTimeoutMilliseconds(params);
   const clock = { startedAt: performance.now(), timeoutMilliseconds };
   const timeoutController = new AbortController();
   const timeout = setTimeout(() => timeoutController.abort(), timeoutMilliseconds);

@@ -84,7 +84,7 @@ export interface SupersedeParams extends ProfileParams {
   oldMemoryId: string;
   content: string;
   query: string;
-  timeoutSeconds: number;
+  timeoutSeconds?: number;
   sessionId?: string;
   /** Copies of the old memory, replaced once the main one is. */
   copies?: readonly SupersedeCopyParams[];
@@ -99,7 +99,7 @@ export interface ResumeSupersessionParams extends ProfileParams {
   replacementMemoryId: string;
   content: string;
   query: string;
-  timeoutSeconds: number;
+  timeoutSeconds?: number;
 }
 
 export interface IngestParams extends ProfileParams {
@@ -123,7 +123,7 @@ export interface RecallParams extends ProfileParams {
 export interface RecallVisibilityParams extends ProfileParams {
   memoryId: string;
   query: string;
-  timeoutSeconds: number;
+  timeoutSeconds?: number;
 }
 
 export interface ListParams extends ProfileParams {

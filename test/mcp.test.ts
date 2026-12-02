@@ -80,7 +80,6 @@ describe("memory MCP server", () => {
           "oldMemoryId",
           "content",
           "query",
-          "timeoutSeconds",
         ]),
       },
       annotations: { destructiveHint: true, idempotentHint: false },
@@ -95,7 +94,6 @@ describe("memory MCP server", () => {
             "replacementMemoryId",
             "content",
             "query",
-            "timeoutSeconds",
           ]),
         },
         annotations: { destructiveHint: true, idempotentHint: false },
@@ -112,6 +110,19 @@ describe("memory MCP server", () => {
         ?.destructiveHint,
     ).toBe(true);
   });
+
+  it.for(["memory_supersede", "memory_supersession_resume", "memory_recall_wait"])(
+    "lets %s leave out the recall timeout",
+    async (name) => {
+      const client = await connectTestClient();
+
+      const response = await client.listTools();
+
+      const schema = response.tools.find((tool) => tool.name === name)?.inputSchema;
+      expect(schema?.required).not.toContain("timeoutSeconds");
+      expect(schema?.properties).toHaveProperty("timeoutSeconds");
+    },
+  );
 
   it("executes the recall visibility check through the shared MCP path", async () => {
     vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
@@ -319,77 +330,85 @@ describe("memory MCP server", () => {
     ]);
   });
 
-  it("keeps a long recall wait alive with MCP progress", async () => {
-    vi.useFakeTimers();
-    vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
-    vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
-    const startedAt = performance.now();
-    let recalls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) => {
-        if (String(input).endsWith("/memories/mem-progress")) {
-          return Response.json({ success: true, result: storedMemory("mem-progress") });
-        }
-        recalls += 1;
-        const ready = performance.now() - startedAt >= 65_000;
-        return Response.json({
-          success: true,
-          result: {
-            count: ready ? 1 : 0,
-            answer: ready ? "ready" : "waiting",
-            candidates: ready
-              ? [{ id: "mem-progress", summary: "ready", sessionId: null, score: 1 }]
-              : [],
+  it.for([
+    { timeoutSeconds: 90, total: 90_000 },
+    { timeoutSeconds: undefined, total: 300_000 },
+  ])(
+    "keeps a long recall wait alive with MCP progress, timeout $timeoutSeconds",
+    async ({ timeoutSeconds, total }) => {
+      vi.useFakeTimers();
+      vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
+      vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+      const startedAt = performance.now();
+      let recalls = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string | URL | Request) => {
+          if (String(input).endsWith("/memories/mem-progress")) {
+            return Response.json({ success: true, result: storedMemory("mem-progress") });
+          }
+          recalls += 1;
+          const ready = performance.now() - startedAt >= 65_000;
+          return Response.json({
+            success: true,
+            result: {
+              count: ready ? 1 : 0,
+              answer: ready ? "ready" : "waiting",
+              candidates: ready
+                ? [{ id: "mem-progress", summary: "ready", sessionId: null, score: 1 }]
+                : [],
+            },
+          });
+        }),
+      );
+      const client = await connectTestClient();
+      const updates: Array<{ progress: number; total?: number; message?: string }> = [];
+
+      const pending = client.callTool(
+        {
+          name: "memory_recall_wait",
+          arguments: {
+            namespace: "default",
+            profile: "agent",
+            memoryId: "mem-progress",
+            query: "durable marker",
+            ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
           },
-        });
-      }),
-    );
-    const client = await connectTestClient();
-    const updates: Array<{ progress: number; total?: number; message?: string }> = [];
-
-    const pending = client.callTool(
-      {
-        name: "memory_recall_wait",
-        arguments: {
-          namespace: "default",
-          profile: "agent",
-          memoryId: "mem-progress",
-          query: "durable marker",
-          timeoutSeconds: 90,
         },
-      },
-      {
-        onprogress: (update) => updates.push(update),
-        resetTimeoutOnProgress: true,
-      },
-    );
-    const settled = pending.then(
-      (response) => ({ response }),
-      (error: unknown) => ({ error }),
-    );
-    await vi.waitFor(() => expect(recalls).toBe(1));
-    await vi.advanceTimersByTimeAsync(70_000);
+        {
+          onprogress: (update) => updates.push(update),
+          resetTimeoutOnProgress: true,
+        },
+      );
+      const settled = pending.then(
+        (response) => ({ response }),
+        (error: unknown) => ({ error }),
+      );
+      await vi.waitFor(() => expect(recalls).toBe(1));
+      await vi.advanceTimersByTimeAsync(70_000);
 
-    const outcome = await settled;
-    expect(outcome).toEqual({
-      response: expect.objectContaining({
-        content: [
-          expect.objectContaining({
-            text: expect.stringContaining('Memory "mem-progress" reached recall in default/agent'),
-          }),
-        ],
-      }),
-    });
-    expect(updates).toEqual([
-      { progress: 0, total: 90_000, message: "Waiting for memory to reach recall" },
-      { progress: 30_000, total: 90_000, message: "Waiting for memory to reach recall" },
-      { progress: 60_000, total: 90_000, message: "Waiting for memory to reach recall" },
-    ]);
+      const outcome = await settled;
+      expect(outcome).toEqual({
+        response: expect.objectContaining({
+          content: [
+            expect.objectContaining({
+              text: expect.stringContaining(
+                'Memory "mem-progress" reached recall in default/agent',
+              ),
+            }),
+          ],
+        }),
+      });
+      expect(updates).toEqual([
+        { progress: 0, total, message: "Waiting for memory to reach recall" },
+        { progress: 30_000, total, message: "Waiting for memory to reach recall" },
+        { progress: 60_000, total, message: "Waiting for memory to reach recall" },
+      ]);
 
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(updates).toHaveLength(3);
-  });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(updates).toHaveLength(3);
+    },
+  );
 
   it("gives the outbound request the caller's cancellation signal", async () => {
     vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
@@ -539,7 +558,7 @@ describe("memory MCP server", () => {
     )?.inputSchema;
     expect(supersedeSchema).toMatchObject({
       type: "object",
-      required: ["oldMemoryId", "content", "query", "timeoutSeconds"],
+      required: ["oldMemoryId", "content", "query"],
     });
     expect(supersedeSchema?.properties).toHaveProperty("namespace");
     expect(supersedeSchema?.properties).toHaveProperty("profile");
