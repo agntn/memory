@@ -1,11 +1,9 @@
 import { readFileSync } from "node:fs";
 import { stripFrontmatter } from "@earendil-works/pi-coding-agent";
 
-/** Pi's argument placeholders: `$1`, `$@`, `$ARGUMENTS`, `${1:-x}`, `${@:2}`. */
-const PLACEHOLDER = /\$\{(?:\d+|ARGUMENTS|@):-[^}]*\}|\$\{@:\d+(?::\d+)?\}|\$(?:ARGUMENTS|@|\d+)/gu;
-
-/** The default a `${1:-x}` placeholder falls back to. */
-const DEFAULT = /\$\{(?:\d+|ARGUMENTS|@):-([^}]*)\}/gu;
+/** Pi's argument placeholders, as its `substituteArgs` reads them. */
+const PLACEHOLDER =
+  /\$\{(\d+|ARGUMENTS|@):-([^}]*)\}|\$\{@:(\d+)(?::(\d+))?\}|\$(ARGUMENTS|@|\d+)/gu;
 
 /** Typed commands kept at once; one that never expands falls out after this many more. */
 const MAX_PENDING = 16;
@@ -23,42 +21,71 @@ interface TypedCommand {
   readonly expandedFrom: (text: string) => boolean;
 }
 
-/** A template body cut at its placeholders. */
-interface TemplateShape {
-  readonly first: string;
-  readonly middle: readonly string[];
-  readonly last: string;
+/**
+ * The value of `${N:-x}` or `${@:-x}`.
+ *
+ * @param args - The parsed arguments.
+ * @param target - `@`, `ARGUMENTS` or a position.
+ * @param fallback - The default.
+ * @returns {string} The argument, or the default when it's empty.
+ */
+function defaulted(args: readonly string[], target: string, fallback: string): string {
+  const value =
+    target === "@" || target === "ARGUMENTS" ? args.join(" ") : args[Number(target) - 1];
+  return value === undefined || value === "" ? fallback : value;
 }
 
 /**
- * What each placeholder took, when `text` has the template's literals in order.
+ * The value of `${@:N}` or `${@:N:L}`.
  *
- * @param text - The expanded message.
- * @param shape - The template's literals.
- * @returns {string[] | undefined} The filled holes, or nothing when the literals don't fit.
+ * @param args - The parsed arguments.
+ * @param from - The first position.
+ * @param length - How many, or all the rest.
+ * @returns {string} The arguments joined by spaces.
  */
-function templateHoles(text: string, shape: TemplateShape): string[] | undefined {
-  const end = text.length - shape.last.length;
-  if (!text.startsWith(shape.first) || !text.endsWith(shape.last) || end < shape.first.length) {
-    return undefined;
-  }
-  const holes: string[] = [];
-  let at = shape.first.length;
-  for (const literal of shape.middle) {
-    const found = text.indexOf(literal, at);
-    if (found === -1 || found + literal.length > end) return undefined;
-    holes.push(text.slice(at, found));
-    at = found + literal.length;
-  }
-  return [...holes, text.slice(at, end)];
+function sliced(args: readonly string[], from: string, length: string | undefined): string {
+  const start = Math.max(Number(from) - 1, 0);
+  return args.slice(start, length === undefined ? undefined : start + Number(length)).join(" ");
+}
+
+/**
+ * Pi's placeholder substitution, which it doesn't export.
+ *
+ * @param body - The template body.
+ * @param args - The parsed arguments.
+ * @returns {string} The expanded text.
+ */
+function substituted(body: string, args: readonly string[]): string {
+  return body.replaceAll(PLACEHOLDER, (...match: readonly (string | undefined)[]) => {
+    const [, target, fallback = "", from, length, simple = ""] = match;
+    if (target !== undefined) return defaulted(args, target, fallback);
+    if (from !== undefined) return sliced(args, from, length);
+    return simple === "@" || simple === "ARGUMENTS"
+      ? args.join(" ")
+      : (args[Number(simple) - 1] ?? "");
+  });
+}
+
+/**
+ * Ways Pi may split the typed arguments: by whitespace, or keeping quoted words together.
+ *
+ * @param args - The text after the command.
+ * @returns {string[][]} Each candidate split.
+ */
+function argumentSplits(args: string): string[][] {
+  const words = args.split(/\s+/u).filter((word) => word !== "");
+  const quoted = (args.match(/"[^"]*"|'[^']*'|\S+/gu) ?? []).map((token) =>
+    /^(["']).*\1$/u.test(token) ? token.slice(1, -1) : token,
+  );
+  return [words, quoted];
 }
 
 /**
  * Recognizes the message a prompt template expands into with these arguments.
  *
  * @param path - The template's file.
- * @param args - The arguments typed after the command.
- * @returns {((text: string) => boolean) | undefined} The test, or nothing for a bare template.
+ * @param args - The text after the command.
+ * @returns {((text: string) => boolean) | undefined} The test, or nothing when the file won't read.
  */
 function templateTest(path: string, args: string): ((text: string) => boolean) | undefined {
   let body: string;
@@ -67,37 +94,21 @@ function templateTest(path: string, args: string): ((text: string) => boolean) |
   } catch {
     return undefined;
   }
-  const literals = body.split(PLACEHOLDER);
-  if (literals.every((literal) => literal.trim() === "")) return undefined;
-  if (literals.length === 1) return (text) => text === body;
-  const fills = [args, ...[...body.matchAll(DEFAULT)].map((match) => match[1] ?? "")];
-  const shape = { first: literals[0]!, middle: literals.slice(1, -1), last: literals.at(-1)! };
-  return (text) =>
-    templateHoles(text, shape)?.every((hole) => fills.some((fill) => fill.includes(hole))) ?? false;
+  const expansions = new Set(argumentSplits(args).map((split) => substituted(body, split)));
+  return (text) => expansions.has(text);
 }
 
 /**
  * Recognizes the block Pi wraps a skill in, with the arguments after it.
  *
  * @param name - The skill's name.
- * @param args - The arguments typed after the command.
+ * @param args - The text after the command.
  * @returns {(text: string) => boolean} The test.
  */
 function skillTest(name: string, args: string): (text: string) => boolean {
   const opening = `<skill name="${name}" location="`;
   const ending = args === "" ? "\n</skill>" : `\n</skill>\n\n${args}`;
   return (text) => text.startsWith(opening) && text.endsWith(ending);
-}
-
-/**
- * The arguments typed after a slash command.
- *
- * @param text - The raw input.
- * @returns {string} Everything after the first space, trimmed.
- */
-function commandArgs(text: string): string {
-  const space = text.indexOf(" ");
-  return space === -1 ? "" : text.slice(space + 1).trim();
 }
 
 /**
@@ -111,12 +122,13 @@ function expansionTest(
   text: string,
   commands: readonly CommandInfo[],
 ): ((text: string) => boolean) | undefined {
-  const name = /^\/(\S+)/u.exec(text)?.[1];
+  const [, name, args = ""] = /^\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text) ?? [];
   const command = commands.find((candidate) => candidate.name === name);
-  const args = commandArgs(text);
-  if (command?.source === "skill") return skillTest(command.name.slice("skill:".length), args);
-  const path = command?.sourceInfo?.path;
-  return command?.source === "prompt" && path !== undefined ? templateTest(path, args) : undefined;
+  if (command?.source === "skill") {
+    return skillTest(command.name.slice("skill:".length), args.trim());
+  }
+  const path = command?.source === "prompt" ? command.sourceInfo?.path : undefined;
+  return path === undefined ? undefined : templateTest(path, args);
 }
 
 /** Swaps an expanded prompt template or skill back to the command the user typed. */

@@ -906,7 +906,47 @@ describe("Pi turn ingest", () => {
     ).toEqual(["/review"]);
   });
 
-  it("leaves a template that is all placeholders to the text it expands into", async () => {
+  it("swaps only an exact expansion, never a lookalike", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    writeFileSync(join(prompts, "tidy.md"), "Always tidy $1 first.\n");
+    writeFileSync(join(prompts, "compare.md"), "Compare $1/$2\n");
+    const handlers = loadPi(
+      ["tidy", "compare"].map((name) => ({
+        name,
+        source: "prompt",
+        sourceInfo: { path: join(prompts, `${name}.md`) },
+      })),
+    );
+    const input = handlers.get("input")!;
+    const said = (content: string) =>
+      handlers.get("message_end")!({ message: { role: "user", content } }, ctx);
+
+    try {
+      await input({ text: "/tidy notes plans", streamingBehavior: "followUp" }, ctx);
+      await input({ text: "/tidy plans", streamingBehavior: "steer" }, ctx);
+      await input({ text: "/compare a/b c", streamingBehavior: "steer" }, ctx);
+      await said("Always tidy rooms first.\n");
+      await said("Always tidy plans first.\n");
+      await said("Compare a/b/c\n");
+      await said("Always tidy notes first.\n");
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["Always tidy rooms first.", "/tidy plans", "/compare a/b c", "/tidy notes plans"]);
+  });
+
+  it("rewrites only the exact expansion of a template that is all placeholders", async () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
@@ -931,7 +971,7 @@ describe("Pi turn ingest", () => {
 
     expect(
       scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
-    ).toEqual(["something else", "fix it"]);
+    ).toEqual(["something else", "/say fix it"]);
   });
 
   it("sends a refused batch again on the next try", async () => {
