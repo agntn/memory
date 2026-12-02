@@ -808,6 +808,45 @@ describe("Pi turn ingest", () => {
     ).toEqual(["/tidy notes", "just a note", "/skill:review the diff", "Always tidy plans first."]);
   });
 
+  it("pairs a steer that overtakes a follow-up with its own arguments", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "tidy.md");
+    writeFileSync(template, "Always tidy $1 first.\n");
+    const handlers = loadPi([
+      { name: "tidy", source: "prompt", sourceInfo: { path: template } },
+      { name: "skill:review", source: "skill", sourceInfo: { path: "/skills/review/SKILL.md" } },
+    ]);
+    const input = handlers.get("input")!;
+    const messageEnd = handlers.get("message_end")!;
+    const said = (content: string) => messageEnd({ message: { role: "user", content } }, ctx);
+    const skill = '<skill name="review" location="/skills/review/SKILL.md">\nBe strict.\n</skill>';
+
+    try {
+      await input({ text: "/tidy notes", streamingBehavior: "followUp" }, ctx);
+      await input({ text: "/tidy plans", streamingBehavior: "steer" }, ctx);
+      await input({ text: "/skill:review the diff", streamingBehavior: "followUp" }, ctx);
+      await input({ text: "/skill:review the docs", streamingBehavior: "steer" }, ctx);
+      await said("Always tidy plans first.");
+      await said(`${skill}\n\nthe docs`);
+      await said("Always tidy notes first.");
+      await said(`${skill}\n\nthe diff`);
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["/tidy plans", "/skill:review the docs", "/tidy notes", "/skill:review the diff"]);
+  });
+
   it("sends a refused batch again on the next try", async () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
