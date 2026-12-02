@@ -140,6 +140,7 @@ async function answerAfterBareNotification(env: Readonly<Record<string, string>>
     cwd: root,
     env: { ...environment, ...env },
     stdio: ["pipe", "pipe", "ignore"],
+    timeout: 4_000,
   });
   child.stdin.write(opening.map((message) => `${JSON.stringify(message)}\n`).join(""));
   try {
