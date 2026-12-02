@@ -8,7 +8,7 @@
 export async function serveMcp(): Promise<void> {
   const [{ createMcpServer }, { serveStdio }] = await Promise.all([
     import("../mcp.ts"),
-    import("@modelcontextprotocol/server/stdio"),
+    import("@agntn/tools/stdio"),
   ]);
   const options = { cwd: process.cwd() };
   /** Built up front, so a bad env still fails the start. */
