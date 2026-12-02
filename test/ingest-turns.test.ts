@@ -42,10 +42,11 @@ afterEach(() => {
 });
 
 /* Load the Pi extension and keep the event handlers it registers. */
-function loadPi(): Map<string, Handler> {
+function loadPi(commands: readonly object[] = []): Map<string, Handler> {
   const handlers = new Map<string, Handler>();
   piMemoryExtension({
     registerTool() {},
+    getCommands: () => commands,
     on(event: string, handler: Handler) {
       handlers.set(event, handler);
     },
@@ -768,6 +769,211 @@ describe("Pi turn ingest", () => {
     ).toEqual(["check it", "Headers are fine."]);
   });
 
+  it("ingests the command typed, not the template or skill Pi expanded it into", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "tidy.md");
+    writeFileSync(template, "---\ndescription: Tidy\n---\nAlways tidy $1 first.\n");
+    const handlers = loadPi([
+      { name: "tidy", source: "prompt", sourceInfo: { path: template } },
+      { name: "skill:review", source: "skill", sourceInfo: { path: "/skills/review/SKILL.md" } },
+    ]);
+    const input = handlers.get("input")!;
+    const messageEnd = handlers.get("message_end")!;
+    const said = (content: string) => messageEnd({ message: { role: "user", content } }, ctx);
+
+    try {
+      await input({ text: "/tidy handled" }, ctx);
+      await input({ text: "/tidy notes" }, ctx);
+      await input({ text: "/skill:review the diff", streamingBehavior: "followUp" }, ctx);
+      await input({ text: "/tidy plans", streamingBehavior: "steer" }, ctx);
+      await said("Always tidy notes first.");
+      await said("just a note");
+      await said(
+        '<skill name="review" location="/skills/review/SKILL.md">\nBe strict.\n</skill>\n\nthe diff',
+      );
+      await said("Always tidy plans first.");
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["/tidy notes", "just a note", "/skill:review the diff", "/tidy plans"]);
+  });
+
+  it("keeps the last 16 commands, so one that never expanded falls out", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "tidy.md");
+    writeFileSync(template, "Always tidy $1 first.\n");
+    const handlers = loadPi([{ name: "tidy", source: "prompt", sourceInfo: { path: template } }]);
+    const input = handlers.get("input")!;
+    const typed = "Always tidy notes first.\n";
+
+    try {
+      await input({ text: "/tidy notes" }, ctx);
+      for (let index = 0; index < 16; index += 1) await input({ text: `/tidy n${index}` }, ctx);
+      await handlers.get("message_end")!({ message: { role: "user", content: typed } }, ctx);
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["Always tidy notes first."]);
+  });
+
+  it("pairs a steer that overtakes a follow-up with its own arguments", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "tidy.md");
+    writeFileSync(template, "Always tidy $1 first.\n");
+    const handlers = loadPi([
+      { name: "tidy", source: "prompt", sourceInfo: { path: template } },
+      { name: "skill:review", source: "skill", sourceInfo: { path: "/skills/review/SKILL.md" } },
+    ]);
+    const input = handlers.get("input")!;
+    const messageEnd = handlers.get("message_end")!;
+    const said = (content: string) => messageEnd({ message: { role: "user", content } }, ctx);
+    const skill = '<skill name="review" location="/skills/review/SKILL.md">\nBe strict.\n</skill>';
+
+    try {
+      await input({ text: "/tidy notes", streamingBehavior: "followUp" }, ctx);
+      await input({ text: "/tidy plans", streamingBehavior: "steer" }, ctx);
+      await input({ text: "/skill:review the diff", streamingBehavior: "followUp" }, ctx);
+      await input({ text: "/skill:review the docs", streamingBehavior: "steer" }, ctx);
+      await said("Always tidy plans first.\n");
+      await said(`${skill}\n\nthe docs`);
+      await said("Always tidy notes first.\n");
+      await said(`${skill}\n\nthe diff`);
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["/tidy plans", "/skill:review the docs", "/tidy notes", "/skill:review the diff"]);
+  });
+
+  it("ingests a template called without its arguments as the command", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "review.md");
+    writeFileSync(template, "Review this:\n$ARGUMENTS\n");
+    const handlers = loadPi([{ name: "review", source: "prompt", sourceInfo: { path: template } }]);
+
+    try {
+      await handlers.get("input")!({ text: "/review" }, ctx);
+      await handlers.get("message_end")!(
+        { message: { role: "user", content: "Review this:\n\n" } },
+        ctx,
+      );
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["/review"]);
+  });
+
+  it("swaps only an exact expansion, never a lookalike", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    writeFileSync(join(prompts, "tidy.md"), "Always tidy $1 first.\n");
+    writeFileSync(join(prompts, "compare.md"), "Compare $1/$2\n");
+    const handlers = loadPi(
+      ["tidy", "compare"].map((name) => ({
+        name,
+        source: "prompt",
+        sourceInfo: { path: join(prompts, `${name}.md`) },
+      })),
+    );
+    const input = handlers.get("input")!;
+    const said = (content: string) =>
+      handlers.get("message_end")!({ message: { role: "user", content } }, ctx);
+
+    try {
+      await input({ text: "/tidy notes plans", streamingBehavior: "followUp" }, ctx);
+      await input({ text: "/tidy plans", streamingBehavior: "steer" }, ctx);
+      await input({ text: "/compare a/b c", streamingBehavior: "steer" }, ctx);
+      await said("Always tidy rooms first.\n");
+      await said("Always tidy plans first.\n");
+      await said("Compare a/b/c\n");
+      await said("Always tidy notes first.\n");
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["Always tidy rooms first.", "/tidy plans", "/compare a/b c", "/tidy notes plans"]);
+  });
+
+  it("rewrites only the exact expansion of a template that is all placeholders", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "say.md");
+    writeFileSync(template, "$@\n");
+    const handlers = loadPi([{ name: "say", source: "prompt", sourceInfo: { path: template } }]);
+    const messageEnd = handlers.get("message_end")!;
+
+    try {
+      await handlers.get("input")!({ text: "/say fix it", streamingBehavior: "followUp" }, ctx);
+      await messageEnd({ message: { role: "user", content: "something else\n" } }, ctx);
+      await messageEnd({ message: { role: "user", content: "fix it\n" } }, ctx);
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["something else", "/say fix it"]);
+  });
+
   it("sends a refused batch again on the next try", async () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
@@ -848,6 +1054,7 @@ describe("Pi turn ingest", () => {
         "session_start",
         "before_agent_start",
         "tool_result",
+        "input",
         "message_end",
         "turn_end",
         "session_shutdown",
@@ -1015,15 +1222,15 @@ describe("Pi turn ingest", () => {
       mkdirSync(join(piDir, "agntn"), { recursive: true });
       writeFileSync(
         join(piDir, "agntn", "memory.json"),
-        JSON.stringify({ openbotChannels: { c0: null, c1: "puzzles/gsmg" } }),
+        JSON.stringify({ openbotChannels: { c0: null, c1: "research/project" } }),
       );
       vi.stubEnv("PI_CODING_AGENT_DIR", piDir);
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "");
       expect([...configuredPiOpenBotChannels()]).toEqual([
         ["c0", null],
-        ["c1", { namespace: "puzzles", profile: "gsmg" }],
+        ["c1", { namespace: "research", profile: "project" }],
       ]);
-      expect(loadPi().size).toBe(6);
+      expect(loadPi().size).toBe(7);
     } finally {
       rmSync(piDir, { recursive: true, force: true });
     }
@@ -1032,10 +1239,10 @@ describe("Pi turn ingest", () => {
   it("sends each message to its own fallback when the project's namespace is missing", async () => {
     const ingest = vi
       .spyOn(memoryToolExecutors, "ingest")
-      .mockRejectedValueOnce(new MemoryNotFoundError("namespace 'puzzles' not found", 404))
+      .mockRejectedValueOnce(new MemoryNotFoundError("namespace 'research' not found", 404))
       .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
     const turns = createTurnIngest(50);
-    const project = { namespace: "puzzles", profile: "gsmg" };
+    const project = { namespace: "research", profile: "project" };
     turns.add([
       {
         scope: project,
@@ -1056,7 +1263,7 @@ describe("Pi turn ingest", () => {
         params.messages.map(({ content }) => content),
       ]),
     ).toEqual([
-      ["puzzles/gsmg", ["from Ori", "from Mira"]],
+      ["research/project", ["from Ori", "from Mira"]],
       ["rheatwoen/oritwoen", ["from Ori"]],
       ["rheatwoen/miratwoen", ["from Mira"]],
     ]);
@@ -1222,7 +1429,7 @@ describe("Pi turn ingest", () => {
         "ssh://git@github.com/agntn/memory.git",
         "git@github.com-aei:agntn/memory.git",
         "https://gitlab.com/Group/Sub/My_Repo.git",
-        "https://0123abcd.artifacts.cloudflare.net/git/puzzles/gsmg.git",
+        "https://0123abcd.artifacts.cloudflare.net/git/research/project.git",
         "/home/ori/Projekty/memory",
         "file:///home/ori/agntn/memory",
         "https://github.com/agntn",
@@ -1233,7 +1440,7 @@ describe("Pi turn ingest", () => {
       { namespace: "agntn", profile: "memory" },
       { namespace: "agntn", profile: "memory" },
       { namespace: "sub", profile: "my-repo" },
-      { namespace: "puzzles", profile: "gsmg" },
+      { namespace: "research", profile: "project" },
       undefined,
       undefined,
       undefined,
@@ -1373,7 +1580,7 @@ describe("Pi turn ingest", () => {
       mkdirSync(join(piDir, "agntn"), { recursive: true });
       writeFileSync(
         join(piDir, "agntn", "memory.json"),
-        JSON.stringify({ openbotChannels: { c1: "puzzles/gsmg" } }),
+        JSON.stringify({ openbotChannels: { c1: "research/project" } }),
       );
       vi.stubEnv("PI_CODING_AGENT_DIR", piDir);
       ingest.mockClear();
@@ -1384,8 +1591,8 @@ describe("Pi turn ingest", () => {
       );
       await mapped.get("session_shutdown")!({ reason: "quit" }, rhea);
       expect(scoped(ingest).map(([params]) => `${params.namespace}/${params.profile}`)).toEqual([
-        "puzzles/gsmg",
-        "default/puzzles",
+        "research/project",
+        "default/research",
       ]);
       expect(await loadPi().get("before_agent_start")!({}, rhea)).toBeUndefined();
 
