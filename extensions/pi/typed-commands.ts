@@ -60,15 +60,15 @@ function templateHoles(text: string, shape: TemplateShape): string[] | undefined
 function templateFit(path: string, args: string): ((text: string) => Fit) | undefined {
   let literals: string[];
   try {
-    literals = stripFrontmatter(readFileSync(path, "utf8")).trim().split(PLACEHOLDER);
+    literals = stripFrontmatter(readFileSync(path, "utf8")).split(PLACEHOLDER);
   } catch {
     return undefined;
   }
   if (literals.every((literal) => literal.trim() === "")) return undefined;
-  if (literals.length === 1) return (text) => (text.trim() === literals[0] ? 2 : 0);
+  if (literals.length === 1) return (text) => (text === literals[0] ? 2 : 0);
   const shape = { first: literals[0]!, middle: literals.slice(1, -1), last: literals.at(-1)! };
   return (text) => {
-    const holes = templateHoles(text.trim(), shape);
+    const holes = templateHoles(text, shape);
     if (holes === undefined) return 0;
     return holes.every((hole) => args.includes(hole)) ? 2 : 1;
   };

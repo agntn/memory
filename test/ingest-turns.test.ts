@@ -833,9 +833,9 @@ describe("Pi turn ingest", () => {
       await input({ text: "/tidy plans", streamingBehavior: "steer" }, ctx);
       await input({ text: "/skill:review the diff", streamingBehavior: "followUp" }, ctx);
       await input({ text: "/skill:review the docs", streamingBehavior: "steer" }, ctx);
-      await said("Always tidy plans first.");
+      await said("Always tidy plans first.\n");
       await said(`${skill}\n\nthe docs`);
-      await said("Always tidy notes first.");
+      await said("Always tidy notes first.\n");
       await said(`${skill}\n\nthe diff`);
       await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
     } finally {
@@ -845,6 +845,35 @@ describe("Pi turn ingest", () => {
     expect(
       scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
     ).toEqual(["/tidy plans", "/skill:review the docs", "/tidy notes", "/skill:review the diff"]);
+  });
+
+  it("ingests a template called without its arguments as the command", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const prompts = mkdtempSync(join(tmpdir(), "agntn-memory-prompts-"));
+    const template = join(prompts, "review.md");
+    writeFileSync(template, "Review this:\n$ARGUMENTS\n");
+    const handlers = loadPi([{ name: "review", source: "prompt", sourceInfo: { path: template } }]);
+
+    try {
+      await handlers.get("input")!({ text: "/review" }, ctx);
+      await handlers.get("message_end")!(
+        { message: { role: "user", content: "Review this:\n\n" } },
+        ctx,
+      );
+      await handlers.get("session_shutdown")!({ reason: "quit" }, ctx);
+    } finally {
+      rmSync(prompts, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["/review"]);
   });
 
   it("leaves a template that is all placeholders to the text it expands into", async () => {
