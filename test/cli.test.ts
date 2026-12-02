@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -123,6 +124,36 @@ async function listedNames(client: Client): Promise<string[]> {
   }
 }
 
+/** Antigravity's opening, sent raw so nothing stamps the bare notification. */
+async function answerAfterBareNotification(env: Readonly<Record<string, string>>) {
+  const meta = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": { name: "raw", version: "0" },
+    "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+  };
+  const opening = [
+    { jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: meta } },
+    { jsonrpc: "2.0", method: "notifications/roots/list_changed", params: {} },
+    { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: meta } },
+  ];
+  const child = spawn(process.execPath, [bin, "mcp"], {
+    cwd: root,
+    env: { ...environment, ...env },
+    stdio: ["pipe", "pipe", "ignore"],
+    timeout: 4_000,
+  });
+  child.stdin.write(opening.map((message) => `${JSON.stringify(message)}\n`).join(""));
+  try {
+    for await (const line of createInterface({ input: child.stdout })) {
+      const message = JSON.parse(line) as { id?: unknown; result?: { resultType?: unknown } };
+      if (message.id === 2) return message;
+    }
+    throw new Error("memory mcp closed before answering tools/list");
+  } finally {
+    child.kill();
+  }
+}
+
 const builds = [
   { from: "source", env: {} },
   { from: "bundle", env: { MEMORY_DIST: "1" } },
@@ -212,6 +243,12 @@ describe.skipIf(!existsSync(bin))("memory mcp from the built bin", () => {
 
     expect(legacy).toContain("memory_remember");
     expect(await listedNames(client)).toEqual(legacy);
+  });
+
+  it.each(builds)("stays on 2026 after a bare notification, from the $from", async (build) => {
+    const answer = await answerAfterBareNotification(build.env);
+
+    expect(answer.result?.resultType).toBe("complete");
   });
 
   it.each(builds)("still opens a 2025 client with initialize, from the $from", async (build) => {
