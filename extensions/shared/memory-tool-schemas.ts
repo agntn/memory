@@ -375,6 +375,22 @@ export const listParameters = Type.Object(
   },
   closed,
 );
+/** What a script gets from `memory_list`: the page and its cursor, no regex needed. */
+export const listOutput = Type.Object({
+  memories: Type.Array(
+    Type.Object({
+      id: Type.String(),
+      type: Type.Enum(["fact", "event", "instruction", "task"]),
+      summary: Type.String(),
+      sessionId: Type.Union([Type.String(), Type.Null()]),
+      createdAt: Type.String(),
+      updatedAt: Type.String(),
+      content: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    }),
+  ),
+  cursor: Type.Union([Type.String(), Type.Null()]),
+  hasMore: Type.Boolean(),
+});
 export const getParameters = Type.Object(
   {
     ...profileParameters,

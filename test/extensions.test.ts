@@ -106,6 +106,45 @@ describe("memory extensions", () => {
     expect(requiresNamespace(tools[0]!)).toBe(false);
   });
 
+  it("hands a Pi codemode script the memory_list cursor as data", async () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+    const entry = {
+      id: "01M68PEFCXSAR3SJXQ5Q7NZZY0",
+      type: "fact",
+      summary: "remembered",
+      sessionId: null,
+      createdAt: "2026-08-17T00:00:00.000Z",
+      updatedAt: "2026-08-17T00:00:00.000Z",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ success: true, result: [entry], result_info: { cursor: entry.id } }),
+      ),
+    );
+    const list = tool(piTools(), "memory_list") as RegisteredTool & {
+      outputSchema?: unknown;
+      execute(...args: unknown[]): Promise<{ structuredContent?: unknown }>;
+    };
+
+    const result = await list.execute(
+      "call-1",
+      { namespace: "scripted", profile: "agent" },
+      undefined,
+      undefined,
+      { cwd: "/workspace", sessionManager: { getSessionId: () => "pi-session" } },
+    );
+
+    expect(list.outputSchema).toBeDefined();
+    expect(result.structuredContent).toEqual({
+      memories: [entry],
+      cursor: entry.id,
+      hasMore: true,
+    });
+  });
+
   it("gives every Pi tool one sentence in the prompt, not its description", () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
 

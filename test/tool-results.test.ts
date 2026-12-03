@@ -1678,7 +1678,7 @@ describe("list result", () => {
     });
 
     expect(textOf(result)).toContain(
-      "one JSON object per line, full content indented under 2 of them:",
+      "one JSON object per line below, full content indented under 2 of them, last page",
     );
     expect(contentUnder(result, "mem-1")).toEqual(["full content of mem-1"]);
     expect(contentUnder(result, "mem-2")).toEqual(["full content of mem-2"]);
@@ -1737,7 +1737,7 @@ describe("listing format", () => {
 
     const [header, trust, ...body] = textOf(result).split("\n");
     expect(header).toBe(
-      "Memories in listing/agent (2), oldest first, more pages behind cursor next, one JSON object per line:",
+      "Memories in listing/agent (2), oldest first, one JSON object per line below, more pages behind cursor next",
     );
     expect(trust).toContain('summaryTrust: "service-generated-untrusted"');
     expect(body).toHaveLength(2);
@@ -1751,7 +1751,7 @@ describe("listing format", () => {
     const result = await memoryToolExecutors.list({ namespace: "listing", profile: "agent" });
 
     expect(textOf(result)).toMatch(
-      /^Memories in listing\/agent \(1\), oldest first, last page, one JSON object per line:\n/,
+      /^Memories in listing\/agent \(1\), oldest first, one JSON object per line below, last page\n/,
     );
     expect(memoryToolMeta.memory_list.description).toContain(
       "Pages run from the oldest memory to the newest",
@@ -1762,6 +1762,30 @@ describe("listing format", () => {
 });
 
 describe("paged results", () => {
+  it("lets a script copy the cursor from the text and read it from the details", async () => {
+    const cursor = "01M68PEFCXSAR3SJXQ5Q7NZZY0";
+    stubCloudflare({ result: [memoryEntry("mem-1", null)], resultInfo: { cursor } });
+
+    const result = await memoryToolExecutors.list({ namespace: "scripted", profile: "agent" });
+
+    expect(/cursor (\S+)/.exec(textOf(result))?.[1]).toBe(cursor);
+    expect(result.details).toEqual({
+      memories: [memoryEntry("mem-1", null)],
+      cursor,
+      hasMore: true,
+    });
+  });
+
+  it("ends an empty page's line on its cursor too", async () => {
+    stubCloudflare({ result: [], resultInfo: { cursor: "01M68PEFCXSAR3SJXQ5Q7NZZY0" } });
+
+    const result = await memoryToolExecutors.list({ namespace: "scripted", profile: "agent" });
+
+    expect(textOf(result)).toBe(
+      "No memories on this page of scripted/agent, more pages behind cursor 01M68PEFCXSAR3SJXQ5Q7NZZY0",
+    );
+  });
+
   it("marks the last page instead of omitting the cursor", async () => {
     stubCloudflare({ result: [] });
 
