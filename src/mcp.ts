@@ -19,6 +19,7 @@ export interface McpServerOptions {
 
 /**
  * The MCP server over the memory tools, scoped and stamped by env, tagging writes with the host session.
+ * Minus `output`: Claude Code and Codex would show `structuredContent` instead of the text.
  *
  * @param options - The working directory of the harness that started the server, if it has one.
  * @returns {Server} An unconnected MCP server; the caller owns its transport and lifecycle.
@@ -33,6 +34,6 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
       fields: hostMemoryFields(detectedMemoryHarness()),
       ...(cwd === undefined ? {} : { repository: () => projectRepository(cwd) }),
       writeSession: () => claudeCodeMemorySessionId() ?? grokMemorySessionId(),
-    }),
+    }).map(({ output: _output, ...tool }) => tool),
   );
 }

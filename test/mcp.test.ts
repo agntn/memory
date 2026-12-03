@@ -820,6 +820,26 @@ describe("memory MCP server", () => {
     ]);
   });
 
+  it("keeps memory_list on text, with no output schema to hide it behind", async () => {
+    vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ success: true, result: [], result_info: { cursor: "c" } })),
+    );
+    const client = await connectTestClient();
+
+    const tools = (await client.listTools()).tools;
+    const response = await client.callTool({
+      name: "memory_list",
+      arguments: { namespace: "mcp-list-test", profile: "agent" },
+    });
+
+    expect(tools.filter((each) => each.outputSchema !== undefined)).toEqual([]);
+    expect(response.isError).not.toBe(true);
+    expect(response).not.toHaveProperty("structuredContent");
+  });
+
   it("rejects arguments that do not match the published schema", async () => {
     const client = await connectTestClient();
 

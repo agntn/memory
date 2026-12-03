@@ -577,6 +577,7 @@ function recallText(
  * a finished listing from a truncated one. The header also says the page runs
  * oldest first: the service pages by id upward and takes no order, so without
  * that word the first page of a busy profile reads as its newest memories.
+ * The cursor goes last and bare, so a `/cursor (\S+)/` match stops at it, not at a comma.
  */
 function listText(
   params: ProfileParams,
@@ -588,13 +589,13 @@ function listText(
   if (memories.length === 0) {
     return cursorText === undefined
       ? `No memories in ${target}.`
-      : `No memories on this page of ${target}; more pages behind cursor ${cursorText}.`;
+      : `No memories on this page of ${target}, more pages behind cursor ${cursorText}`;
   }
   const following =
     cursorText === undefined ? "last page" : `more pages behind cursor ${cursorText}`;
   const expanded = memories.filter(hasFullContent).length;
   const contentNote = expanded === 0 ? "" : `, full content indented under ${expanded} of them`;
-  const header = `Memories in ${target} (${memories.length}), oldest first, ${following}, one JSON object per line${contentNote}:`;
+  const header = `Memories in ${target} (${memories.length}), oldest first, one JSON object per line below${contentNote}, ${following}`;
   return `${header}\n${recordLines(memories)}`;
 }
 
@@ -2332,7 +2333,12 @@ export const memoryToolExecutors = {
     const memories = result.memories.map((memory) =>
       expanded.has(memory.id) ? { ...memory, content: expanded.get(memory.id) ?? null } : memory,
     );
-    const page = paged({ ...result, memories });
+    const dated = memories.map((memory) => ({
+      ...memory,
+      createdAt: dateAsIso("createdAt", memory.createdAt),
+      updatedAt: dateAsIso("updatedAt", memory.updatedAt),
+    }));
+    const page = paged({ ...result, memories: dated });
     return {
       content: [{ type: "text", text: listText(params, memories, result.cursor) }],
       details: page,

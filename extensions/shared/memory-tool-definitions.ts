@@ -10,6 +10,7 @@ import type { AbortOptions, AgentMemoryNamespaceBinding } from "@agntn/memory";
 import {
   createLockedMemoryToolSchemas,
   createOperationalMemoryToolSchemas,
+  listOutput,
   namespaceListParameters,
   namespaceParameters,
   migrateParameters,
@@ -89,6 +90,8 @@ type ScopeReach = "none" | "profile" | "write";
 interface MemoryToolSpec {
   readonly name: MemoryToolName;
   readonly input: TObject;
+  /** Schema of `details`, which Pi hands codemode scripts as data. */
+  readonly output?: TObject;
   readonly effect: ToolEffect;
   readonly idempotent?: boolean;
   readonly reach: ScopeReach;
@@ -436,6 +439,7 @@ function memoryToolSpecs(options: MemoryToolOptions): readonly MemoryToolSpec[] 
     {
       name: "memory_list",
       input: schemas.listParameters,
+      output: listOutput,
       effect: "read",
       reach: "profile",
       snippet: "List memories by session or type, oldest first.",
@@ -539,6 +543,7 @@ export function createMemoryTools(options: MemoryToolOptions = {}): readonly Too
       ...(spec.idempotent === undefined ? {} : { idempotent: spec.idempotent }),
       openWorld: true,
       input: spec.input,
+      ...(spec.output === undefined ? {} : { output: spec.output }),
       execute: (input: object, context) => runMemoryTool(spec, input, context, options),
     }),
   );

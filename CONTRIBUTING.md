@@ -31,7 +31,7 @@ Executors in `memory-tools.ts` load on the first call. Limits and tool prose liv
 - Take `Type` from `@agntn/tools`, never a bare `typebox` import. OMP rewrites that specifier to its own facade, whose `Value.Check` accepts anything. That's quite a generous check. `pnpm test:packed` catches a bare import in `dist/`.
 - Use closed object schemas and `Type.Enum` only. Reject keys a tool doesn't take, including a bound write's `sessionId`, rather than silently overwriting them.
 - Tools pass no credentials. The provider looks them up and retries once after a refused `cf` token.
-- Return text and nothing else. MCP clients never see `details`, so put everything the caller needs in the text.
+- Put everything the caller needs in the text. MCP clients never see `details`. Pi codemode scripts get them only from a tool with `output`, like `memory_list`.
 - Indent untrusted multiline fields under a trusted header or record. Only records written by the serializer start at column zero.
 
 Tell callers what they can't control:
