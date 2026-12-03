@@ -24,7 +24,7 @@ Keep local harness sources separate from remote API providers. Registration is e
 
 ## Agent tools
 
-Each tool has one definition in `extensions/shared/memory-tool-definitions.ts`. It feeds MCP, Pi, OMP, the CLI and the AI SDK through `@agntn/tools`.
+Each tool has one definition in `extensions/shared/memory-tool-definitions.ts`. It feeds MCP, Pi, OMP, the CLI, the AI SDK and HTTP through `@agntn/tools`.
 
 Executors in `memory-tools.ts` load on the first call. Limits and tool prose live in `memory-tool-contract.ts`, which imports nothing.
 
