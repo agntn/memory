@@ -254,7 +254,7 @@ export default { fetch: (request: Request) => memory.fetch(request) };
 
 POST `{ "query": "What does this user prefer?" }` to `/api/memory/memory_recall`. You get JSON with the same `text` the agent sees.
 
-Reads work right away. Writes get a 403 until you pass `effects: ["read", "write"]`. Nobody over HTTP can click approve, so that list is the gate. The handler doesn't care who's calling. Your auth goes in front of it.
+Reads work right away. Writes get a 403 until you pass `effects: ["read", "write"]`. Deletes want `"destructive"` in there too. Nobody over HTTP can click approve, so that list is the gate. The handler doesn't care who's calling. Your auth goes in front of it.
 
 ## Behavior worth knowing
 

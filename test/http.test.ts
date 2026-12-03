@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createHttpHandler } from "../src/http.ts";
-import { createMemoryTools } from "../extensions/shared/memory-tool-definitions.ts";
 
 interface SentRequest {
   readonly path: string;
@@ -61,11 +60,16 @@ describe("@agntn/memory/http", () => {
     const listing = (await response.json()) as { name: string; tools: { name: string }[] };
 
     expect(listing.name).toBe("memory");
-    expect(listing.tools.map((tool) => tool.name)).toEqual(
-      createMemoryTools()
-        .filter((tool) => tool.effect === "read")
-        .map((tool) => tool.name),
-    );
+    expect(listing.tools.map((tool) => tool.name)).toEqual([
+      "memory_namespace_list",
+      "memory_namespace_get",
+      "memory_profile_list",
+      "memory_recall_wait",
+      "memory_recall",
+      "memory_list",
+      "memory_get",
+      "memory_summary",
+    ]);
   });
 
   it("reads a memory from the bound profile", async () => {
@@ -115,6 +119,18 @@ describe("@agntn/memory/http", () => {
         body: { content: "Short answers.", sessionId: "chat-7" },
       },
     ]);
+  });
+
+  it("keeps deletes out until the app serves destructive tools too", async () => {
+    const requests = stubService();
+    const handler = createHttpHandler({ effects: ["read", "write"] });
+
+    const response = await handler.fetch(
+      post("/memory_delete", { namespace: "support", profile: "user-42", memoryIds: ["mem-1"] }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(requests).toEqual([]);
   });
 
   it("keeps a locked handler in its profile", async () => {
