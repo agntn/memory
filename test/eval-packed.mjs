@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * Packed-package smoke test for every published entry: the Pi and OMP extensions,
- * the MCP server and the AI SDK tools.
+ * the MCP server, the AI SDK tools and the HTTP handler.
  *
  * Unit tests always run from the checkout, where the shared executors load
  * src/index.ts directly. The published tarball ships no src/, so there the
@@ -145,6 +145,7 @@ try {
     "dist/cli.mjs",
     "dist/mcp.mjs",
     "dist/ai.mjs",
+    "dist/http.mjs",
     "extensions/shared/memory-tools.ts",
     "extensions/shared/memory-tool-definitions.ts",
     "extensions/pi/memory.ts",
@@ -324,8 +325,29 @@ try {
     `the AI tools threw a ${aiFailure.cause?.name} from their own copy of the core`,
   );
 
+  /* The HTTP handler ships without the AI SDK and serves reads only by default. */
+  const httpProbe = path.join(packageRoot, "http-probe.mjs");
+  await writeFile(httpProbe, 'export { createHttpHandler } from "@agntn/memory/http";\n');
+  const { createHttpHandler } = await import(pathToFileURL(httpProbe).href);
+  const handler = createHttpHandler({ namespace: "packed", profile: "app" });
+  const listing = await (await handler.fetch(new Request("http://localhost/"))).json();
+  assert.ok(
+    listing.tools.some((tool) => tool.name === "memory_recall") &&
+      !listing.tools.some((tool) => tool.name === "memory_remember"),
+    "wrong tool set from packed dist/http.mjs",
+  );
+  const httpAnswer = await handler.fetch(
+    new Request("http://localhost/memory_recall", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "who?" }),
+    }),
+  );
+  assert.equal(httpAnswer.status, 200);
+  assert.match(requests.at(-1).url, /\/namespaces\/packed\/profiles\/app\/recall$/);
+
   console.log(
-    `Packed entries served ${expectedToolNames.length} tools each on Pi, OMP, MCP and the AI SDK against the stubbed API`,
+    `Packed entries served ${expectedToolNames.length} tools each on Pi, OMP, MCP and the AI SDK, and HTTP answered, against the stubbed API`,
   );
 } finally {
   await rm(temporaryRoot, { recursive: true, force: true });

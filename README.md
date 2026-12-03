@@ -1,6 +1,6 @@
 # @agntn/memory
 
-Give an agent a way to remember facts between conversations. `@agntn/memory` provides one library contract for Cloudflare Agent Memory and OMP Mnemopi, plus memory tools for MCP, Pi, OMP, and the AI SDK.
+Give an agent a way to remember facts between conversations. `@agntn/memory` provides one library contract for Cloudflare Agent Memory and OMP Mnemopi, plus memory tools for MCP, Pi, OMP, the AI SDK and plain HTTP.
 
 > **Experimental and unstable.** APIs and behavior can change. Cloudflare Agent Memory is in private beta.
 
@@ -234,6 +234,27 @@ const tools = createMemoryAiTools({
   fields: { platform: "web" },
 });
 ```
+
+### HTTP
+
+`createHttpHandler` gives you a Fetch handler. Request in, Response out. It takes the same `namespace`, `profile`, `sessionId`, `locked` and `binding` options as the AI SDK tools above. `GET /api/memory` lists the tools.
+
+```ts
+import { createHttpHandler } from "@agntn/memory/http";
+
+const memory = createHttpHandler({
+  namespace: "support",
+  profile: "user-42",
+  locked: true,
+  base: "/api/memory",
+});
+
+export default { fetch: (request: Request) => memory.fetch(request) };
+```
+
+POST `{ "query": "What does this user prefer?" }` to `/api/memory/memory_recall`. You get JSON with the same `text` the agent sees.
+
+Reads work right away. Writes get a 403 until you pass `effects: ["read", "write"]`. Deletes want `"destructive"` in there too. Nobody over HTTP can click approve, so that list is the gate. The handler doesn't care who's calling. Your auth goes in front of it.
 
 ## Behavior worth knowing
 
