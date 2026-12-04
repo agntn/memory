@@ -16,7 +16,7 @@ catalogs:
   deps:
     "@agntn/credentials": 0.1.1
     "@agntn/keys": 0.9.1
-    "@agntn/hashes": 0.7.3
+    "@agntn/hashes": 0.8.0
     "@agntn/tools": 0.4.1
     "@modelcontextprotocol/server": 2.4.0
   dev:
