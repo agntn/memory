@@ -139,7 +139,7 @@ function asTyped(message: unknown, commands: TypedCommands): unknown {
 }
 
 /**
- * Feed the conversation to `memory_ingest` every `every` turns and once more on shutdown.
+ * Feed TUI and RPC conversations to `memory_ingest` every `every` turns and on shutdown.
  *
  * @param pi - Pi's extension API.
  * @param options - Where the conversation goes, read from Pi's configuration.
@@ -168,10 +168,12 @@ function ingestEveryTurns(pi: ExtensionAPI, options: IngestRouterOptions, every:
   }
   /** Asks early, so the first run rarely has to wait. */
   pi.on("session_start", (_event, ctx) => {
+    if (!ctx.hasUI) return;
     const project = projectMemoryScope(ctx.cwd);
     if (project !== undefined) namespaces.check(project.namespace);
   });
   pi.on("before_agent_start", async (_event, ctx) => {
+    if (!ctx.hasUI) return;
     const notices = [...(await firstRunNotices(routeHost(ctx))), ...namespaces.notices()];
     if (notices.length === 0) return undefined;
     const content = notices.join("\n\n");
@@ -189,13 +191,18 @@ function ingestEveryTurns(pi: ExtensionAPI, options: IngestRouterOptions, every:
     commands.typed(event.text, pi.getCommands());
   });
   pi.on("message_end", async (event, ctx) => {
+    if (!ctx.hasUI) return;
     redactor ??= await loadRedactor(shapes);
     ingest.add(router.route(asTyped(event.message, commands), routeHost(ctx)));
   });
   pi.on("turn_end", (_event, ctx) => {
+    if (!ctx.hasUI) return;
     ingest.turn(turnContext(ctx));
   });
-  pi.on("session_shutdown", (_event, ctx) => ingest.flush(turnContext(ctx)));
+  pi.on("session_shutdown", (_event, ctx) => {
+    if (!ctx.hasUI) return;
+    return ingest.flush(turnContext(ctx));
+  });
 }
 
 export default function memoryExtension(pi: ExtensionAPI) {
