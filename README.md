@@ -94,7 +94,7 @@ From the checkout, configure an MCP client with:
 
 Run the command from the checkout so `pnpm` can find the package. Pi doesn't load `.env`, so without these variables it checks `~/.pi/agent/agntn/memory.json`.
 
-Pi also ingests the conversation on its own, no tool call needed. Every tenth turn, what you and the model wrote since the last batch goes to `memory_ingest` under the session ID. Pi counts a turn as one model response with its tool calls.
+Pi also ingests TUI and RPC conversations on its own, no tool call needed. Print and JSON runs are not ingested automatically. Every tenth turn, what you and the model wrote since the last batch goes to `memory_ingest` under the session ID. Pi counts a turn as one model response with its tool calls.
 
 Thinking, tool calls and tool results stay out, and whatever's left when the session ends goes in one last batch.
 

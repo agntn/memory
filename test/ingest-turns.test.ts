@@ -56,6 +56,7 @@ function loadPi(commands: readonly object[] = []): Map<string, Handler> {
 
 const notify = vi.fn();
 const ctx = {
+  hasUI: true,
   cwd: "/workspace/movie-enigma",
   sessionManager: { getSessionId: () => "pi-session-123", getSessionFile: () => undefined },
   ui: { notify },
@@ -63,9 +64,9 @@ const ctx = {
 };
 
 /* Replay one exchange: the user's prompt, an assistant reply with a tool call, its result. */
-async function exchange(handlers: Map<string, Handler>, prompt: string, at: number) {
+async function exchange(handlers: Map<string, Handler>, prompt: string, at: number, context = ctx) {
   const messageEnd = handlers.get("message_end")!;
-  await messageEnd({ message: { role: "user", content: prompt, timestamp: at } }, ctx);
+  await messageEnd({ message: { role: "user", content: prompt, timestamp: at } }, context);
   await messageEnd(
     {
       message: {
@@ -78,10 +79,13 @@ async function exchange(handlers: Map<string, Handler>, prompt: string, at: numb
         timestamp: at + 1,
       },
     },
-    ctx,
+    context,
   );
-  await messageEnd({ message: { role: "toolResult", content: "file body", timestamp: at } }, ctx);
-  await handlers.get("turn_end")!({}, ctx);
+  await messageEnd(
+    { message: { role: "toolResult", content: "file body", timestamp: at } },
+    context,
+  );
+  await handlers.get("turn_end")!({}, context);
 }
 
 /* What the agent reads when the project's namespace isn't there. */
@@ -97,6 +101,25 @@ function widgetsRepo(): string {
 }
 
 describe("Pi turn ingest", () => {
+  it.each([false, true])("only flushes a one-turn session with UI (hasUI: %s)", async (hasUI) => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "probe");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "10");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const handlers = loadPi();
+    const context = { ...ctx, hasUI };
+
+    await exchange(handlers, "one-shot probe", 0, context);
+    expect(ingest).not.toHaveBeenCalled();
+    await handlers.get("session_shutdown")!({ reason: "quit" }, context);
+
+    expect(scoped(ingest)).toHaveLength(hasUI ? 1 : 0);
+    if (!hasUI) expect(ingest).not.toHaveBeenCalled();
+  });
+
   it("ingests every tenth turn when nothing sets a count", async () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
