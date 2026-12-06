@@ -482,7 +482,7 @@ export function configuredPiOpenBotChannels(
 }
 
 /**
- * Turn a `projects` key into the scope key a remote gives, spelled as the remote is.
+ * Turn a `projects` key into the scope key a remote gives, `.git` dropped as the remote's is.
  *
  * @param key - `owner/repo` or `owner/*`.
  * @param source - Where it came from, named in the error.
@@ -492,7 +492,8 @@ export function configuredPiOpenBotChannels(
 function parseProjectKey(key: string, source: string): string {
   const [owner = "", repo = "", extra] = key.split("/");
   const namespace = memoryName(owner, MAX_TOOL_NAMESPACE_CHARACTERS);
-  const profile = repo === "*" ? repo : memoryName(repo, MAX_TOOL_PROFILE_CHARACTERS);
+  const profile =
+    repo === "*" ? repo : memoryName(repo.replace(/\.git$/u, ""), MAX_TOOL_PROFILE_CHARACTERS);
   if (extra !== undefined || namespace === undefined || profile === undefined) {
     throw new Error(`${source} must be owner/repo or owner/*`);
   }

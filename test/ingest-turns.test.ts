@@ -1477,7 +1477,7 @@ describe("Pi turn ingest", () => {
       projects: {
         "Acme-Research/*": "acme/*",
         "acme-research/Old_Widgets": "acme/widgets-legacy",
-        "acme/scratch": null,
+        "acme/scratch.git": null,
       },
     });
     try {
