@@ -94,19 +94,78 @@ function remoteUrl(cwd: string, remote: string): string | undefined {
   }
 }
 
+/** Where a remote's project goes instead. No profile means `*`: keep the repo's. */
+export interface ProjectTarget {
+  readonly namespace: string;
+  readonly profile?: string;
+}
+
+/** A session's project: the key its remote gives, and the scope that key ends in, if any. */
+export interface ProjectRoute {
+  readonly key: string;
+  readonly scope?: ProfileParams;
+}
+
 /**
- * The project scope of a working directory, from its `upstream` or `origin` remote.
+ * The scope the `upstream` or `origin` remote names on its own.
  *
  * @param cwd - Working directory of the session.
  * @returns {ProfileParams | undefined} The scope, or nothing without a usable remote.
  */
-export function projectMemoryScope(cwd: string): ProfileParams | undefined {
+function remoteProjectScope(cwd: string): ProfileParams | undefined {
   for (const remote of projectRemotes) {
     const url = remoteUrl(cwd, remote);
     const scope = url === undefined ? undefined : remoteMemoryScope(url);
     if (scope !== undefined) return scope;
   }
   return undefined;
+}
+
+/**
+ * Send a remote's scope through the `projects` map, the exact key before `owner/*`.
+ *
+ * @param remote - The scope the remote names.
+ * @param projects - The map, if any.
+ * @returns {ProjectRoute} The remote's key and the scope it ends in.
+ */
+export function mappedProject(
+  remote: ProfileParams,
+  projects?: ReadonlyMap<string, ProjectTarget | null>,
+): ProjectRoute {
+  const key = `${remote.namespace}/${remote.profile}`;
+  const target = projects?.has(key) ? projects.get(key) : projects?.get(`${remote.namespace}/*`);
+  if (target === undefined) return { key, scope: remote };
+  if (target === null) return { key };
+  return { key, scope: { namespace: target.namespace, profile: target.profile ?? remote.profile } };
+}
+
+/**
+ * The project of a working directory: its remote's scope, after the `projects` map.
+ *
+ * @param cwd - Working directory of the session.
+ * @param projects - The map, if any.
+ * @returns {ProjectRoute | undefined} The route, or nothing without a usable remote.
+ */
+export function projectRoute(
+  cwd: string,
+  projects?: ReadonlyMap<string, ProjectTarget | null>,
+): ProjectRoute | undefined {
+  const remote = remoteProjectScope(cwd);
+  return remote === undefined ? undefined : mappedProject(remote, projects);
+}
+
+/**
+ * The project scope of a working directory, from its `upstream` or `origin` remote.
+ *
+ * @param cwd - Working directory of the session.
+ * @param projects - The `projects` map, if any.
+ * @returns {ProfileParams | undefined} The scope, or nothing without one.
+ */
+export function projectMemoryScope(
+  cwd: string,
+  projects?: ReadonlyMap<string, ProjectTarget | null>,
+): ProfileParams | undefined {
+  return projectRoute(cwd, projects)?.scope;
 }
 
 const repositories = new Map<string, string | undefined>();

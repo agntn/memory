@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { ProfileParams } from "./memory-tools.types.ts";
+import { memoryName, type ProjectTarget } from "./memory-project-scope.ts";
 import {
   MAX_TOOL_NAMESPACE_CHARACTERS,
   MAX_TOOL_PROFILE_CHARACTERS,
@@ -478,4 +479,86 @@ export function configuredPiOpenBotChannels(
       scope === null ? null : parseChannelScope(scope, `${source}.${id}`),
     ]),
   );
+}
+
+/**
+ * Turn a `projects` key into the scope key a remote gives, `.git` dropped as the remote's is.
+ *
+ * @param key - `owner/repo` or `owner/*`.
+ * @param source - Where it came from, named in the error.
+ * @returns {string} The key in memory names.
+ * @throws {Error} When it isn't an owner and a repo or `*`.
+ */
+function parseProjectKey(key: string, source: string): string {
+  const [owner = "", repo = "", extra] = key.split("/");
+  const namespace = memoryName(owner, MAX_TOOL_NAMESPACE_CHARACTERS);
+  const profile =
+    repo === "*" ? repo : memoryName(repo.replace(/\.git$/u, ""), MAX_TOOL_PROFILE_CHARACTERS);
+  if (extra !== undefined || namespace === undefined || profile === undefined) {
+    throw new Error(`${source} must be owner/repo or owner/*`);
+  }
+  return `${namespace}/${profile}`;
+}
+
+/**
+ * Check where one remote's project goes, written as `namespace/profile` or `namespace/*`.
+ *
+ * @param value - The configured target.
+ * @param source - Where it came from, named in the error.
+ * @returns {ProjectTarget} The target, without a profile for `*`.
+ * @throws {Error} When it isn't a valid namespace and profile or `*`.
+ */
+function parseProjectTarget(value: unknown, source: string): ProjectTarget {
+  const [namespace, profile, extra] = typeof value === "string" ? value.split("/") : [];
+  if (extra !== undefined || profile?.trim() !== "*") return parseChannelScope(value, source);
+  return {
+    namespace: validateMemoryName(
+      namespace?.trim() ?? "",
+      "Memory namespace",
+      MAX_TOOL_NAMESPACE_CHARACTERS,
+    ),
+  };
+}
+
+/**
+ * Where each remote's project goes instead: `projects` in Pi's file.
+ *
+ * @param env - Pi process environment.
+ * @param homeDirectory - Home directory used to expand the Pi agent path.
+ * @returns {ReadonlyMap<string, ProjectTarget | null>} The targets, `null` for no project.
+ * @throws {Error} When the map, a key or a target is malformed, or two keys are the same remote.
+ */
+export function configuredPiProjects(
+  env: Readonly<NodeJS.ProcessEnv> = process.env,
+  homeDirectory: string = homedir(),
+): ReadonlyMap<string, ProjectTarget | null> {
+  const { configPath, value } = readPiConfig(env, homeDirectory);
+  if (typeof value !== "object" || value === null || !("projects" in value)) return new Map();
+  const { projects } = value;
+  const source = `projects in ${configPath}`;
+  if (typeof projects !== "object" || projects === null || Array.isArray(projects)) {
+    throw new Error(`${source} must map owner/repo to namespace/profile`);
+  }
+  return parseProjects(Object.entries(projects), source);
+}
+
+/**
+ * Parse each `projects` entry, refusing two keys that name one remote.
+ *
+ * @param entries - The map's keys and targets.
+ * @param source - Where they came from, named in the error.
+ * @returns {ReadonlyMap<string, ProjectTarget | null>} The targets by remote key.
+ * @throws {Error} When a key or target is malformed, or two keys are the same remote.
+ */
+function parseProjects(
+  entries: readonly (readonly [string, unknown])[],
+  source: string,
+): ReadonlyMap<string, ProjectTarget | null> {
+  const map = new Map<string, ProjectTarget | null>();
+  for (const [key, target] of entries) {
+    const remote = parseProjectKey(key, `${source}.${key}`);
+    if (map.has(remote)) throw new Error(`${source}.${key} names the same remote as another key`);
+    map.set(remote, target === null ? null : parseProjectTarget(target, `${source}.${key}`));
+  }
+  return map;
 }

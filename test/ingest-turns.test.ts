@@ -12,7 +12,10 @@ import {
 } from "../src/errors.ts";
 import { execFileSync } from "node:child_process";
 import { createTurnIngest, ingestMessages } from "../extensions/shared/memory-ingest-turns.ts";
-import { configuredPiOpenBotChannels } from "../extensions/shared/memory-scope.ts";
+import {
+  configuredPiOpenBotChannels,
+  configuredPiProjects,
+} from "../extensions/shared/memory-scope.ts";
 import { DatabaseSync } from "node:sqlite";
 import { openBotDatabasePath, openBotSegments } from "../extensions/shared/memory-openbot.ts";
 import { createIngestRouter } from "../extensions/shared/memory-ingest-routes.ts";
@@ -86,14 +89,23 @@ async function exchange(handlers: Map<string, Handler>, prompt: string, at: numb
 
 /* What the agent reads when the project's namespace isn't there. */
 const MISSING_ACME =
-  "agntn/memory: namespace acme doesn't exist, so this session's conversation can't be ingested into acme/widgets. Create it with memory_namespace_create and the next ingest goes there.";
+  "agntn/memory: namespace acme doesn't exist, so this session's conversation can't be ingested into acme/widgets. Create it with memory_namespace_create and the next ingest goes there. If the project already lives in another namespace, tell the user to map acme/widgets to it in projects in /nonexistent/agntn-memory-tests/agntn/memory.json instead.";
 
 /* A checkout whose origin names a project nobody made a namespace for. */
-function widgetsRepo(): string {
+function widgetsRepo(origin = "https://github.com/acme/widgets"): string {
   const repo = mkdtempSync(join(tmpdir(), "agntn-memory-repo-"));
   execFileSync("git", ["init", "-q", repo]);
-  execFileSync("git", ["-C", repo, "remote", "add", "origin", "https://github.com/acme/widgets"]);
+  execFileSync("git", ["-C", repo, "remote", "add", "origin", origin]);
   return repo;
+}
+
+/* A Pi agent folder whose `agntn/memory.json` holds this config, set as the agent directory. */
+function piConfig(config: object): string {
+  const piDir = mkdtempSync(join(tmpdir(), "agntn-memory-pi-"));
+  mkdirSync(join(piDir, "agntn"), { recursive: true });
+  writeFileSync(join(piDir, "agntn", "memory.json"), JSON.stringify(config));
+  vi.stubEnv("PI_CODING_AGENT_DIR", piDir);
+  return piDir;
 }
 
 describe("Pi turn ingest", () => {
@@ -1458,6 +1470,108 @@ describe("Pi turn ingest", () => {
         "https://github.com/agntn/memory\u202Etxt.git",
       ].map((url) => remoteRepository(url)),
     ).toEqual(["agntn/memory", "agntn/memory", "Sub/My_Repo", undefined, undefined, undefined]);
+  });
+
+  it("reads the projects map, wildcards and null included", () => {
+    const piDir = piConfig({
+      projects: {
+        "Acme-Research/*": "acme/*",
+        "acme-research/Old_Widgets": "acme/widgets-legacy",
+        "acme/scratch.git": null,
+      },
+    });
+    try {
+      expect([...configuredPiProjects()]).toEqual([
+        ["acme-research/*", { namespace: "acme" }],
+        ["acme-research/old-widgets", { namespace: "acme", profile: "widgets-legacy" }],
+        ["acme/scratch", null],
+      ]);
+    } finally {
+      rmSync(piDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    [["acme/*"], "must map owner/repo to namespace/profile"],
+    [{ acme: "acme/widgets" }, "projects in"],
+    [{ "acme/widgets/x": "acme/widgets" }, "must be owner/repo or owner/*"],
+    [{ "acme/widgets": "acme" }, "must define both namespace and profile"],
+    [{ "acme/widgets": "Acme/widgets" }, "Memory namespace must match"],
+    [{ "acme/widgets": "*/widgets" }, "Memory namespace must match"],
+    [{ "acme/My_Repo": "acme/a", "acme/my-repo": "acme/b" }, "names the same remote"],
+  ])("refuses a malformed projects map: %j", (projects, message) => {
+    const piDir = piConfig({ projects });
+    try {
+      expect(() => configuredPiProjects()).toThrow(message);
+    } finally {
+      rmSync(piDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["the remote alone", {}, ["acme-research/widgets", "default/acme-research"]],
+    ["an owner wildcard", { "acme-research/*": "acme/*" }, ["acme/widgets", "default/acme"]],
+    [
+      "an exact key over the wildcard",
+      { "acme-research/*": "acme/*", "acme-research/widgets": "acme/widgets-legacy" },
+      ["acme/widgets-legacy", "default/acme"],
+    ],
+    ["a wildcard into default", { "acme-research/*": "default/*" }, ["default/widgets"]],
+    ["null", { "acme-research/*": "acme/*", "acme-research/widgets": null }, ["notes/main"]],
+  ])("routes a remote through %s", (_case, projects, scopes) => {
+    const repo = widgetsRepo("git@github.com:Acme-Research/widgets.git");
+    try {
+      const router = createIngestRouter({
+        fallback: { namespace: "notes", profile: "main" },
+        projects: new Map(
+          Object.entries(projects).map(([key, target]) => {
+            if (target === null) return [key, null];
+            const [namespace = "", profile = ""] = target.split("/");
+            return [key, profile === "*" ? { namespace } : { namespace, profile }];
+          }),
+        ),
+      });
+      const routed = router.route(
+        { role: "user", content: "hi" },
+        { cwd: repo, sessionFile: () => undefined, systemPrompt: () => "", warn: () => {} },
+      );
+      expect(routed.map(({ scope }) => `${scope.namespace}/${scope.profile}`)).toEqual([
+        ...scopes,
+        "default/default",
+      ]);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("checks the mapped namespace and names the remote's key when it's missing", async () => {
+    const repo = widgetsRepo("https://github.com/acme-research/widgets");
+    const piDir = piConfig({ projects: { "acme-research/widgets": "acme/widgets-legacy" } });
+    try {
+      vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "notes");
+      vi.stubEnv("AGNTN_MEMORY_PROFILE", "main");
+      vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+      const getNamespace = vi
+        .spyOn(memoryToolExecutors, "getNamespace")
+        .mockRejectedValue(new MemoryNotFoundError("namespace 'acme' not found", 404));
+      const handlers = loadPi();
+      const inRepo = { ...ctx, cwd: repo };
+
+      await handlers.get("session_start")!({ reason: "startup" }, inRepo);
+      const started = await handlers.get("before_agent_start")!({}, inRepo);
+
+      expect(getNamespace.mock.calls.map(([params]) => params)).toEqual([{ namespace: "acme" }]);
+      expect(started).toEqual({
+        message: {
+          customType: "agntn-memory",
+          content: `agntn/memory: namespace acme doesn't exist, so this session's conversation can't be ingested into acme/widgets-legacy. Create it with memory_namespace_create and the next ingest goes there. If the project already lives in another namespace, tell the user to map acme-research/widgets to it in projects in ${join(piDir, "agntn", "memory.json")} instead.`,
+          display: true,
+        },
+      });
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(piDir, { recursive: true, force: true });
+    }
   });
 
   it("files channel tasks under who gave them, from OpenBot's records", async () => {

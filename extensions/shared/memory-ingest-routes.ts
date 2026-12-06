@@ -15,7 +15,7 @@ import {
   withoutInjectedBlocks,
   writeAgentNamespace,
 } from "./memory-openbot.ts";
-import { memoryName, projectMemoryScope } from "./memory-project-scope.ts";
+import { memoryName, type ProjectTarget, projectRoute } from "./memory-project-scope.ts";
 import type { ProfileParams } from "./memory-tools.types.ts";
 import { singleLineToolText } from "./terminal-text.ts";
 
@@ -29,6 +29,8 @@ export interface IngestRouterOptions {
   readonly openBotDatabase?: string;
   /** The project each OpenBot channel ingests into, by channel id; `null` leaves one unmapped. */
   readonly openBotChannels?: ReadonlyMap<string, ProfileParams | null>;
+  /** Where a remote's project goes instead, by `owner/repo` or `owner/*`; `null` for none. */
+  readonly projects?: ReadonlyMap<string, ProjectTarget | null>;
   /** Strikes secrets after the sender is known and before a message is cut into pieces. */
   readonly redact?: (text: string) => string;
 }
@@ -46,6 +48,8 @@ export interface IngestRouter {
   readonly route: (message: unknown, host: RouteHost) => RoutedMessage[];
   /** The project the session ingests into, if it has one. */
   readonly project: (host: RouteHost) => ProfileParams | undefined;
+  /** The `projects` key behind a scope, once the session's project turned out to be that scope. */
+  readonly projectKey: (scope: Readonly<ProfileParams>) => string | undefined;
   /** The session's OpenBot channel when the configuration doesn't map it, else nothing. */
   readonly unmappedChannel: (host: RouteHost) => ChannelSenders | undefined;
 }
@@ -60,6 +64,8 @@ interface OpenBotMode {
   readonly channel?: ChannelSenders;
   /** The project the remote of the agent's folder names, if any. */
   readonly project?: ProfileParams;
+  /** The `projects` key of that remote. */
+  readonly projectKey?: string;
 }
 
 /**
@@ -157,7 +163,12 @@ function placed(
 /** How the conversation is split once per session. */
 type Mode =
   | { readonly kind: "scope"; readonly scope?: ProfileParams }
-  | { readonly kind: "project"; readonly scope: ProfileParams; readonly fallback?: ProfileParams }
+  | {
+      readonly kind: "project";
+      readonly scope: ProfileParams;
+      readonly key: string;
+      readonly fallback?: ProfileParams;
+    }
   | OpenBotMode
   | { readonly kind: "off" };
 
@@ -193,16 +204,20 @@ function openBotNamespace(
 /**
  * The mode outside OpenBot: the remote's project, else the bound scope.
  *
- * @param project - Scope the remote names, if any.
+ * @param project - The remote's key and scope, if any.
  * @param fallback - The bound scope, if any.
  * @returns {Mode} The project with the bound scope as fallback, else the bound scope, if any.
  */
-function plainMode(project: ProfileParams | undefined, fallback: ProfileParams | undefined): Mode {
-  if (project === undefined)
+function plainMode(
+  project: Readonly<{ key: string; scope?: ProfileParams }> | undefined,
+  fallback: ProfileParams | undefined,
+): Mode {
+  if (project?.scope === undefined)
     return { kind: "scope", ...(fallback === undefined ? {} : { scope: fallback }) };
+  const { key, scope } = project;
   return fallback === undefined
-    ? { kind: "project", scope: project }
-    : { kind: "project", scope: project, fallback };
+    ? { kind: "project", scope, key }
+    : { kind: "project", scope, key, fallback };
 }
 
 /**
@@ -214,7 +229,7 @@ function plainMode(project: ProfileParams | undefined, fallback: ProfileParams |
  */
 function sessionMode(host: RouteHost, options: IngestRouterOptions): Mode {
   const { fallback } = options;
-  const project = projectMemoryScope(host.cwd);
+  const project = projectRoute(host.cwd, options.projects);
   const agent = openBotAgent(host.systemPrompt());
   if (agent === undefined) return plainMode(project, fallback);
   const namespace = openBotNamespace(host, agent.name, options.agentNamespace);
@@ -230,7 +245,7 @@ function sessionMode(host: RouteHost, options: IngestRouterOptions): Mode {
     namespace,
     agentsDirectory,
     ...(channel === undefined ? {} : { channel }),
-    ...(project === undefined ? {} : { project }),
+    ...(project?.scope === undefined ? {} : { project: project.scope, projectKey: project.key }),
   };
 }
 
@@ -357,7 +372,15 @@ export function createIngestRouter(options: Readonly<IngestRouterOptions>): Inge
     return current.kind === "openbot" ? sessionProject(current) : undefined;
   };
 
-  return { route, project, unmappedChannel };
+  const projectKey = (scope: Readonly<ProfileParams>): string | undefined => {
+    if (mode?.kind === "project")
+      return scopeKey(mode.scope) === scopeKey(scope) ? mode.key : undefined;
+    if (mode?.kind !== "openbot" || mode.channel !== undefined || mode.project === undefined)
+      return undefined;
+    return scopeKey(mode.project) === scopeKey(scope) ? mode.projectKey : undefined;
+  };
+
+  return { route, project, projectKey, unmappedChannel };
 }
 
 /**

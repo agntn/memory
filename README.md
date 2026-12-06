@@ -102,6 +102,14 @@ The batch lands in the project, not on you. A checkout whose `upstream` or `orig
 
 The owner hears about it too. A copy goes to `default/agntn`, and `oritwoen/website` feeds `default/oritwoen`. One profile per owner, every repo in it.
 
+A move shouldn't split your history in two. Your repo moved house, but its memory can follow. Map its new remote to its existing history in `~/.pi/agent/agntn/memory.json`.
+
+```json
+{ "projects": { "acme-research/*": "acme/*", "acme-research/widgets": "acme/widgets-legacy" } }
+```
+
+Keys match the remote's `owner/repo` or `owner/*`, and an exact key wins. Values use `namespace/profile`, and `*` keeps the repo name as the profile. Set a value to `null` to use your own scope instead, and the owner copy follows the mapped namespace.
+
 No remote? Then it's the scope above. The working directory alone doesn't count, since folders get renamed and moved.
 
 And whatever the scope, every message also lands in `default/default`. That's the profile that remembers everything, even a session with neither a remote nor a scope.
