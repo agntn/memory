@@ -24,11 +24,17 @@ const WATCH_WAIT_MS = 5000;
  * The note for the agent, the one reader who can call the tool.
  *
  * @param scope - Scope that has no namespace.
+ * @param mapping - The remote's `projects` key and the file it goes in, when the scope has one.
  * @returns {string} The note.
  */
-function agentNotice(scope: ProfileParams): string {
+function agentNotice(
+  scope: ProfileParams,
+  mapping: Readonly<{ key: string; configPath: string }> | undefined,
+): string {
   const project = `${scope.namespace}/${scope.profile}`;
-  return `agntn/memory: namespace ${scope.namespace} doesn't exist, so this session's conversation can't be ingested into ${project}. Create it with memory_namespace_create and the next ingest goes there.`;
+  const note = `agntn/memory: namespace ${scope.namespace} doesn't exist, so this session's conversation can't be ingested into ${project}. Create it with memory_namespace_create and the next ingest goes there.`;
+  if (mapping === undefined) return note;
+  return `${note} If the project already lives in another namespace, tell the user to map ${mapping.key} to it in projects in ${mapping.configPath} instead.`;
 }
 
 /**
@@ -48,12 +54,19 @@ async function lacksNamespace(namespace: string): Promise<boolean> {
   }
 }
 
+/** Where the note points for a remap: the config file and the remote key a scope came from. */
+export interface ProjectMapping {
+  readonly configPath: string;
+  readonly key: (scope: Readonly<ProfileParams>) => string | undefined;
+}
+
 /**
  * Track missing namespaces for one session and queue each one's note once.
  *
+ * @param mapping - Lets the note name the `projects` key, if the host has the map.
  * @returns {MissingNamespaces} The tracker the host feeds.
  */
-export function createMissingNamespaces(): MissingNamespaces {
+export function createMissingNamespaces(mapping?: ProjectMapping): MissingNamespaces {
   /** One lookup per namespace, each resolving to whether the service lacks it. */
   const lookups = new Map<string, Promise<boolean>>();
   const told = new Set<string>();
@@ -73,6 +86,21 @@ export function createMissingNamespaces(): MissingNamespaces {
   }
 
   /**
+   * The `projects` key to point at for a scope, with its file.
+   *
+   * @param scope - Scope that has no namespace.
+   * @returns {{ key: string; configPath: string } | undefined} The key, if a remote gave one.
+   */
+  function remapOf(
+    scope: Readonly<ProfileParams>,
+  ): { key: string; configPath: string } | undefined {
+    const key = mapping?.key(scope);
+    return mapping === undefined || key === undefined
+      ? undefined
+      : { key, configPath: mapping.configPath };
+  }
+
+  /**
    * Queue the note for a scope unless its namespace already got one.
    *
    * @param scope - Scope that has no namespace.
@@ -80,7 +108,7 @@ export function createMissingNamespaces(): MissingNamespaces {
   function report(scope: Readonly<ProfileParams>): void {
     if (told.has(scope.namespace)) return;
     told.add(scope.namespace);
-    pending.set(scope.namespace, agentNotice(scope));
+    pending.set(scope.namespace, agentNotice(scope, remapOf(scope)));
   }
 
   return {

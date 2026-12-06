@@ -24,6 +24,7 @@ import {
   configuredPiIngestTurns,
   configuredPiMemoryScope,
   configuredPiOpenBotChannels,
+  configuredPiProjects,
   piScopePath,
 } from "../shared/memory-scope.ts";
 import type { ProfileParams } from "../shared/memory-tools.types.ts";
@@ -146,11 +147,11 @@ function asTyped(message: unknown, commands: TypedCommands): unknown {
  * @param every - Turns between ingests.
  */
 function ingestEveryTurns(pi: ExtensionAPI, options: IngestRouterOptions, every: number): void {
-  const namespaces = createMissingNamespaces();
-  const ingest = createTurnIngest(every, { onMissing: namespaces.report });
   const shapes = configuredRedactionShapes();
   let redactor: Redactor | undefined;
   const router = createIngestRouter({ ...options, redact: (text) => redactor!(text).text });
+  const namespaces = createMissingNamespaces({ configPath: piScopePath(), key: router.projectKey });
+  const ingest = createTurnIngest(every, { onMissing: namespaces.report });
   let started = false;
   /**
    * What only the first run has to say, after a short wait for the project's namespace lookup.
@@ -168,7 +169,7 @@ function ingestEveryTurns(pi: ExtensionAPI, options: IngestRouterOptions, every:
   }
   /** Asks early, so the first run rarely has to wait. */
   pi.on("session_start", (_event, ctx) => {
-    const project = projectMemoryScope(ctx.cwd);
+    const project = projectMemoryScope(ctx.cwd, options.projects);
     if (project !== undefined) namespaces.check(project.namespace);
   });
   pi.on("before_agent_start", async (_event, ctx) => {
@@ -213,6 +214,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
         ...(scope === undefined ? {} : { fallback: scope }),
         ...(openBotDatabase === undefined ? {} : { openBotDatabase }),
         openBotChannels: configuredPiOpenBotChannels(),
+        projects: configuredPiProjects(),
         agentNamespace,
       },
       ingestTurns,
