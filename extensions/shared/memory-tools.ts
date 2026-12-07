@@ -13,7 +13,7 @@ import type {
   RecallResult,
   RememberInput,
 } from "@agntn/memory";
-import { isStampedContent } from "./memory-fields.ts";
+import { endsWithCopyLine, isStampedContent } from "./memory-fields.ts";
 import { isIngestedMessageId, ulidAt, ulidTime } from "./memory-ids.ts";
 import {
   type MemoryRelation,
@@ -1663,7 +1663,7 @@ async function namedOldCopy(
 }
 
 /**
- * Ids of the ranked memories that end with the old record's copy line.
+ * Ids of the ranked memories that end with the old record's copy line, field lines aside.
  *
  * @param profile - The copy's profile.
  * @param call - Recall query, the line to match and abort signal.
@@ -1685,7 +1685,9 @@ async function copiesEndingWith(
     .map(({ id }) => id);
   const readings = [...(await readMemories(profile, ranked, options)).values()];
   const ids = readings.flatMap((reading) =>
-    "memory" in reading && reading.memory.content.endsWith(call.line) ? [reading.memory.id] : [],
+    "memory" in reading && endsWithCopyLine(reading.memory.content, call.line)
+      ? [reading.memory.id]
+      : [],
   );
   const unread = readings.filter((reading) => !("memory" in reading)).length;
   return { ids, checked: readings.length, unread };
