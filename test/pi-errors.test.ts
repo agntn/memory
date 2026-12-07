@@ -169,7 +169,7 @@ describe("Pi execution errors", () => {
       1,
     ],
     ["memory_recall", { namespace: "test", profile: "agent", query: "synthetic" }, readFailure, 3],
-  ])("keeps the network cause in %s", async (name, params, failure, calls) => {
+  ])("keeps the network cause in %s", async (...[name, params, failure, calls]) => {
     useRetryTimers();
     vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
     vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");

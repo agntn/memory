@@ -30,11 +30,9 @@ export interface RegisteredTool {
   renderCall?: (args: Record<string, unknown>, second?: unknown, third?: unknown) => RenderedText;
   /** Pi runs it on the raw model arguments before validation. */
   prepareArguments?: (args: unknown) => unknown;
+  /** Pi adds a fourth argument, the context that carries the failure flag. */
   renderResult?: (
-    result: unknown,
-    options?: unknown,
-    theme?: unknown,
-    context?: unknown,
+    ...args: [result: unknown, options?: unknown, theme?: unknown, context?: unknown]
   ) => RenderedText;
   parameters: {
     required?: string[];

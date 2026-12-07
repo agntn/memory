@@ -50,7 +50,7 @@ describe("loadRedactor", () => {
       "[redacted:cloudflare-token]",
       "cloudflare-token",
     ],
-  ])("strikes %s", (_label, text, struck, shape) => {
+  ])("strikes %s", (...[, text, struck, shape]) => {
     expect(redact(text)).toEqual({ text: struck, counts: { [shape]: 1 } });
   });
 

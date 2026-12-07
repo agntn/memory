@@ -811,6 +811,17 @@ describe("memory tool renderers", () => {
     for (const call of calls) expect(drawnText(call)).toContain("🧠");
   });
 
+  it("draws no state icon when Pi gives the call renderer no context", () => {
+    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+
+    const bare = drawnText(tool(piTools(), "memory_remember").renderCall!({ content: "x" }, {}));
+    const pending = drawnText(
+      tool(piTools(), "memory_remember").renderCall!({ content: "x" }, {}, {}),
+    );
+
+    expect(bare).toBe(pending.slice(pending.indexOf("🧠")));
+  });
+
   it("strips terminal control sequences out of arguments in both harnesses", () => {
     vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
     const query = `${String.fromCodePoint(27)}[2Jwiped${String.fromCodePoint(0)}query`;

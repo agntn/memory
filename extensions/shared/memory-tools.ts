@@ -479,17 +479,16 @@ function trimCandidates(
 function expandCandidates(
   profile: MemoryProfile,
   candidates: readonly RecallCandidate[],
-  expand: number | undefined,
-  options: AbortOptions = {},
+  call: Readonly<{ expand: number | undefined }> & AbortOptions,
 ): Promise<Map<string, string | null>> {
-  if (expand === undefined) return Promise.resolve(new Map<string, string | null>());
+  if (call.expand === undefined) return Promise.resolve(new Map<string, string | null>());
   const top = rankByScore(candidates)
     .filter((candidate) => candidateKind(candidate) === "memory")
-    .slice(0, expand);
+    .slice(0, call.expand);
   return readContents(
     profile,
     top.map((candidate) => candidate.id),
-    options,
+    { signal: call.signal },
   );
 }
 
@@ -545,10 +544,13 @@ function candidateCount(total: number, relevant: number, shown: number): string 
 function recallText(
   params: ProfileParams,
   result: RecallResult,
-  relevant: readonly RecallCandidate[],
-  shown: readonly RecallCandidate[],
-  expanded: ReadonlyMap<string, string | null>,
+  kept: Readonly<{
+    relevant: readonly RecallCandidate[];
+    shown: readonly RecallCandidate[];
+    expanded: ReadonlyMap<string, string | null>;
+  }>,
 ): string {
+  const { relevant, shown, expanded } = kept;
   const answer = result.answer
     ? `Answer (answerTrust: "${SERVICE_GENERATED_UNTRUSTED}". The service does not identify which candidate IDs support the answer; verify claims against full candidate content):\n${indentToolText(result.answer)}`
     : "No answer returned.";
@@ -768,25 +770,29 @@ function recallVisibilitySignal(
 function candidateIsVisible(
   result: RecallResult,
   memoryId: string,
-  elapsed: number,
-  timeout: number,
+  waited: Readonly<{ elapsed: number; timeout: number }>,
 ): boolean {
-  return elapsed <= timeout && result.candidates.some((candidate) => candidate.id === memoryId);
+  return (
+    waited.elapsed <= waited.timeout &&
+    result.candidates.some((candidate) => candidate.id === memoryId)
+  );
 }
 
-function rethrowRecallFailure(
-  error: unknown,
-  externalSignal: AbortSignal | undefined,
-  timeoutSignal: AbortSignal,
-  startedAt: number,
-  memoryId: string,
-): void {
-  if (externalSignal?.aborted) throw error;
-  if (timeoutSignal.aborted) return;
-  const elapsed = Math.round(performance.now() - startedAt);
+/* One recall wait: its memory, start and signals. */
+interface RecallWait {
+  readonly memoryId: string;
+  readonly startedAt: number;
+  readonly external: AbortSignal | undefined;
+  readonly timeout: AbortSignal;
+}
+
+function rethrowRecallFailure(error: unknown, wait: RecallWait): void {
+  if (wait.external?.aborted) throw error;
+  if (wait.timeout.aborted) return;
+  const elapsed = Math.round(performance.now() - wait.startedAt);
   const message = error instanceof Error ? error.message : String(error);
   throw new Error(
-    `Recall visibility check for memory ${quoteToolText(memoryId)} failed after ${elapsed} ms: ${quoteToolText(message)}.`,
+    `Recall visibility check for memory ${quoteToolText(wait.memoryId)} failed after ${elapsed} ms: ${quoteToolText(message)}.`,
     { cause: error },
   );
 }
@@ -816,10 +822,13 @@ async function exactReadFailure(
 async function pollRecall(
   recall: NonNullable<MemoryProfile["recall"]>,
   params: RecallVisibilityParams,
-  signal: AbortSignal,
-  clock: Readonly<{ startedAt: number; timeoutMilliseconds: number }>,
-  nextAttempt: () => number,
+  poll: Readonly<{
+    signal: AbortSignal;
+    clock: Readonly<{ startedAt: number; timeoutMilliseconds: number }>;
+    nextAttempt: () => number;
+  }>,
 ): Promise<RecallVisibility | undefined> {
+  const { signal, clock, nextAttempt } = poll;
   while (true) {
     signal.throwIfAborted();
     const attempts = nextAttempt();
@@ -830,7 +839,8 @@ async function pollRecall(
     });
     signal.throwIfAborted();
     const waitMilliseconds = Math.round(performance.now() - clock.startedAt);
-    if (candidateIsVisible(result, params.memoryId, waitMilliseconds, clock.timeoutMilliseconds)) {
+    const waited = { elapsed: waitMilliseconds, timeout: clock.timeoutMilliseconds };
+    if (candidateIsVisible(result, params.memoryId, waited)) {
       return { attempts, waitMilliseconds };
     }
     const remaining = clock.timeoutMilliseconds - waitMilliseconds;
@@ -851,12 +861,11 @@ async function pollRecall(
 async function waitForRecallCandidate(
   profile: MemoryProfile,
   params: RecallVisibilityParams,
-  options: AbortOptions = {},
-  stored = false,
+  options: AbortOptions & Readonly<{ stored?: boolean }> = {},
 ): Promise<RecallVisibility> {
   assertRecallVisibility(params);
   const recall = requireCapability(profile, "recall");
-  const get = stored ? undefined : requireCapability(profile, "get");
+  const get = options.stored === true ? undefined : requireCapability(profile, "get");
   const timeoutMilliseconds = recallTimeoutMilliseconds(params);
   const clock = { startedAt: performance.now(), timeoutMilliseconds };
   const timeoutController = new AbortController();
@@ -869,17 +878,16 @@ async function waitForRecallCandidate(
     failure = await exactReadFailure(get, params.memoryId, signal);
     const visibility =
       failure === undefined
-        ? await pollRecall(recall, params, signal, clock, () => (attempts += 1))
+        ? await pollRecall(recall, params, { signal, clock, nextAttempt: () => (attempts += 1) })
         : undefined;
     if (visibility !== undefined) return visibility;
   } catch (error) {
-    rethrowRecallFailure(
-      error,
-      options.signal,
-      timeoutController.signal,
-      clock.startedAt,
-      params.memoryId,
-    );
+    rethrowRecallFailure(error, {
+      memoryId: params.memoryId,
+      startedAt: clock.startedAt,
+      external: options.signal,
+      timeout: timeoutController.signal,
+    });
   } finally {
     clearTimeout(timeout);
   }
@@ -902,11 +910,14 @@ async function waitForRecallCandidate(
 
 async function verifyReplacement(
   profile: MemoryProfile,
-  replacementMemoryId: string,
-  params: Readonly<SupersedeParams | ResumeSupersessionParams>,
+  replacement: Readonly<{
+    replacementMemoryId: string;
+    params: Readonly<SupersedeParams | ResumeSupersessionParams>;
+    contentMatches: (stored: string, content: string) => boolean;
+  }>,
   options: AbortOptions,
-  contentMatches: (stored: string, content: string) => boolean,
 ): Promise<{ memory: Memory; visibility: RecallVisibility }> {
+  const { replacementMemoryId, params, contentMatches } = replacement;
   if (replacementMemoryId === params.oldMemoryId) {
     throw new Error("Replacement reused the old memory id");
   }
@@ -923,8 +934,7 @@ async function verifyReplacement(
       query: params.query,
       timeoutSeconds: params.timeoutSeconds,
     },
-    options,
-    true,
+    { signal: options.signal, stored: true },
   );
   return { memory, visibility };
 }
@@ -1003,10 +1013,12 @@ async function completeSupersession(
   try {
     verified = await verifyReplacement(
       profile,
-      replacementMemoryId,
-      params,
+      {
+        replacementMemoryId,
+        params,
+        contentMatches: step.contentMatches ?? ((stored, content) => stored === content),
+      },
       options,
-      step.contentMatches ?? ((stored, content) => stored === content),
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -1354,21 +1366,19 @@ async function relationsOf(
  * Read every related memory before the write, so a typo stores nothing.
  *
  * @param profile - Profile about to be written.
- * @param params - The remember call, for its profile name.
- * @param relations - Checked relations.
- * @param options - Request cancellation.
+ * @param call - The remember call, its relations and signal.
  * @throws {Error} Naming each id that couldn't be read.
  */
 async function assertRelatedMemories(
   profile: MemoryProfile,
-  params: Readonly<RememberParams>,
-  relations: readonly MemoryRelation[],
-  options: AbortOptions,
+  call: Readonly<{ params: Readonly<RememberParams>; relations: readonly MemoryRelation[] }> &
+    AbortOptions,
 ): Promise<void> {
+  const { params, relations } = call;
   const readings = await readMemories(
     profile,
     relations.map(({ id }) => id),
-    options,
+    { signal: call.signal },
   );
   const failed = [...readings].flatMap(([id, reading]) =>
     "error" in reading
@@ -1402,20 +1412,19 @@ function relatedContent(params: Readonly<RememberParams>): {
  * Run the reports a get asked for, side by side.
  *
  * @param profile - Profile the records were read from.
- * @param params - The get call and its flags.
- * @param readings - The records read.
- * @param options - Request cancellation.
+ * @param call - The get call, its readings and signal.
  * @returns {Promise<object>} Successor and relation reports, each absent unless asked for.
  */
 async function readReports(
   profile: MemoryProfile,
-  params: GetParams,
-  readings: ReadonlyMap<string, MemoryReading>,
-  options: AbortOptions,
+  call: Readonly<{ params: GetParams; readings: ReadonlyMap<string, MemoryReading> }> &
+    AbortOptions,
 ): Promise<{
   successors?: Map<number, SuccessorReport>;
   relations?: Map<string, RelationsReport>;
 }> {
+  const { params, readings } = call;
+  const options = { signal: call.signal };
   const read = [...readings.values()].flatMap((reading) =>
     "memory" in reading ? [reading.memory] : [],
   );
@@ -1504,6 +1513,9 @@ function assertCopySource(
   }
 }
 
+/** Cancellation plus the Workers binding a copy goes through, if any. */
+type CopyOptions = AbortOptions & Readonly<{ binding?: AgentMemoryNamespaceBinding }>;
+
 interface StoredCopy {
   readonly target: string;
   readonly memory: Memory;
@@ -1575,18 +1587,15 @@ function failedCopiesError(
  *
  * @param main - The record already in the main profile.
  * @param copies - Profiles that get the same content.
- * @param write - Content and session of the main record, and the source line for copySource.
- * @param options - Abort signal shared by every write.
- * @param binding - Workers binding the copies go through, if any.
+ * @param options - Main record write, signal and binding.
  * @returns {Promise<MemoryToolResult>} One line per record, or an error naming the gaps.
  */
 async function rememberCopies(
   main: StoredCopy,
   copies: readonly ProfileParams[],
-  write: CopyWrite,
-  options: AbortOptions,
-  binding?: AgentMemoryNamespaceBinding,
+  options: CopyOptions & Readonly<{ write: CopyWrite }>,
 ): Promise<MemoryToolResult> {
+  const { write, binding } = options;
   const copy = {
     content: `${write.content}${write.sourceLine ?? ""}`,
     sessionId: write.sessionId,
@@ -1596,7 +1605,7 @@ async function rememberCopies(
       storeMemory(await getProfile(scope, binding), {
         write: copy,
         report: write.report === true,
-        ...options,
+        signal: options.signal,
       }),
     ),
   );
@@ -1687,26 +1696,24 @@ async function copiesEndingWith(
  *
  * @param copy - Where the copy lives.
  * @param old - The old main record and its profile.
- * @param options - Request cancellation.
- * @param binding - Workers binding, if any.
+ * @param options - Request cancellation and the Workers binding, if any.
  * @returns {Promise<OldCopy>} The one copy carrying that line.
  * @throws {Error} When no memory or more than one carries it.
  */
 async function sourcedOldCopy(
   copy: Readonly<ProfileParams>,
   old: Readonly<{ memory: Memory; target: string }>,
-  options: AbortOptions,
-  binding?: AgentMemoryNamespaceBinding,
+  options: CopyOptions,
 ): Promise<OldCopy> {
   const target = memoryTarget(copy);
   const line = copySourceLine(old.target, old.memory.id);
-  const profile = await getProfile(copy, binding);
+  const profile = await getProfile(copy, options.binding);
   let found: { ids: string[]; checked: number; unread: number };
   try {
     found = await copiesEndingWith(profile, {
       query: supersessionQuery(old.memory.content),
       line,
-      ...options,
+      signal: options.signal,
     });
   } catch (error) {
     throw new Error(`Looking for the copy in ${target} failed: ${toolErrorMessage(error)}`, {
@@ -1759,27 +1766,26 @@ async function readOldMemory(
  *
  * @param params - The supersede call with its copies.
  * @param copies - The copies it names.
- * @param options - Request cancellation.
- * @param binding - Workers binding, if any.
+ * @param options - Request cancellation and the Workers binding, if any.
  * @returns {Promise<OldCopy[]>} Each copy with the id to delete.
  * @throws {Error} When a copy isn't found, before any write.
  */
 async function findOldCopies(
   params: Readonly<SupersedeParams>,
   copies: readonly Readonly<SupersedeCopyParams>[],
-  options: AbortOptions,
-  binding?: AgentMemoryNamespaceBinding,
+  options: CopyOptions,
 ): Promise<OldCopy[]> {
+  const { binding } = options;
+  const abort = { signal: options.signal };
   const old = {
-    memory: await readOldMemory(params, options, binding),
+    memory: await readOldMemory(params, abort, binding),
     target: memoryTarget(params),
   };
   const settled = await Promise.allSettled(
     copies.map(async (copy) => {
       const { oldMemoryId } = copy;
-      if (oldMemoryId !== undefined)
-        return namedOldCopy({ ...copy, oldMemoryId }, options, binding);
-      return sourcedOldCopy(copy, old, options, binding);
+      if (oldMemoryId !== undefined) return namedOldCopy({ ...copy, oldMemoryId }, abort, binding);
+      return sourcedOldCopy(copy, old, options);
     }),
   );
   options.signal?.throwIfAborted();
@@ -2088,21 +2094,22 @@ export const memoryToolExecutors = {
     const { content, relations } = relatedContent(params);
     if (params.copySource === true) assertCopySource({ ...params, content });
     const profile = await getProfile(params, binding);
-    if (relations.length > 0) await assertRelatedMemories(profile, params, relations, options);
+    if (relations.length > 0) {
+      await assertRelatedMemories(profile, { ...options, params, relations });
+    }
     const write = { content, sessionId: optionalString(params.sessionId) };
     const report = params.reportSuperseded === true;
     const { memory, superseded } = await storeMemory(profile, { write, report, ...options });
     if (params.copies !== undefined) {
       const target = memoryTarget(params);
-      return rememberCopies(
-        { target, memory, superseded },
-        params.copies,
-        params.copySource === true
-          ? { ...write, report, sourceLine: copySourceLine(target, memory.id) }
-          : { ...write, report },
-        options,
+      return rememberCopies({ target, memory, superseded }, params.copies, {
+        ...options,
+        write:
+          params.copySource === true
+            ? { ...write, report, sourceLine: copySourceLine(target, memory.id) }
+            : { ...write, report },
         binding,
-      );
+      });
     }
     const reported = superseded === undefined ? {} : { superseded };
     const record = recordLines([{ ...writtenRecord(memory, write.content), ...reported }]);
@@ -2130,7 +2137,7 @@ export const memoryToolExecutors = {
     const copies =
       params.copies === undefined
         ? undefined
-        : await findOldCopies(params, params.copies, options, binding);
+        : await findOldCopies(params, params.copies, { ...options, binding });
     const profile = await getProfile(params, binding);
     const { memory: replacement, superseded } = await storeMemory(profile, {
       write: { content: params.content, sessionId: optionalString(params.sessionId) },
@@ -2287,9 +2294,9 @@ export const memoryToolExecutors = {
     const relevant =
       params.candidates === undefined ? relevantCandidates(result.candidates) : result.candidates;
     const shown = trimCandidates(relevant, keptCandidates(params, relevant));
-    const expanded = await expandCandidates(profile, shown, params.expand, options);
+    const expanded = await expandCandidates(profile, shown, { ...options, expand: params.expand });
     return {
-      content: [{ type: "text", text: recallText(params, result, relevant, shown, expanded) }],
+      content: [{ type: "text", text: recallText(params, result, { relevant, shown, expanded }) }],
       details: {
         ...result,
         ...(result.answer ? { answerTrust: SERVICE_GENERATED_UNTRUSTED } : {}),
@@ -2364,7 +2371,11 @@ export const memoryToolExecutors = {
     assertMemoryIds(params.memoryIds);
     const profile = await getProfile(params, binding);
     const readings = await readMemories(profile, params.memoryIds, options);
-    const { successors, relations } = await readReports(profile, params, readings, options);
+    const { successors, relations } = await readReports(profile, {
+      ...options,
+      params,
+      readings,
+    });
     const entries = [...readings.entries()];
     const failed = entries.filter(
       (entry): entry is [string, { error: unknown }] => "error" in entry[1],

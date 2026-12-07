@@ -251,18 +251,17 @@ function assertBindingNamespace(params: object, namespace: string): void {
  * The executor's arguments, with the scope filled in and checked.
  *
  * @param spec - The tool being called.
- * @param input - Arguments the core validated.
- * @param host - Host context, read for the write session.
+ * @param call - Validated arguments and the host context.
  * @param surface - Scope, session and Workers binding of the surface.
  * @returns {object} The arguments as the executor takes them.
  * @throws {ToolInputError} When the call names a scope it can't have.
  */
 function scopedParams(
   spec: MemoryToolSpec,
-  input: object,
-  host: unknown,
+  call: Readonly<{ input: object; host: unknown }>,
   surface: MemoryToolOptions,
 ): object {
+  const { input, host } = call;
   if (spec.reach !== "none") assertWholeScope(input, surface.scope);
   const params =
     spec.reach === "none"
@@ -298,8 +297,7 @@ function withFields(params: object, host: unknown, surface: MemoryToolOptions): 
  * Bind the scope and stream progress. The causes go into the message, the only part hosts show.
  *
  * @param spec - The tool being called.
- * @param input - Arguments the core validated.
- * @param context - Per-call context from the adapter.
+ * @param call - Validated arguments and the adapter context.
  * @param surface - Scope, session and Workers binding of the surface.
  * @returns {Promise<MemoryToolResult>} The executor's result.
  * @throws {ToolInputError} When the call names a scope it can't have.
@@ -307,11 +305,15 @@ function withFields(params: object, host: unknown, surface: MemoryToolOptions): 
  */
 async function runMemoryTool(
   spec: MemoryToolSpec,
-  input: object,
-  context: ToolCallContext,
+  call: Readonly<{ input: object; context: ToolCallContext }>,
   surface: MemoryToolOptions,
 ): Promise<MemoryToolResult> {
-  const params = scopedParams(spec, spec.normalize?.(input) ?? input, context.host, surface);
+  const { input, context } = call;
+  const params = scopedParams(
+    spec,
+    { input: spec.normalize?.(input) ?? input, host: context.host },
+    surface,
+  );
   const stopProgress = startProgress(spec, params, context);
   let tools: typeof MemoryTools | undefined;
   try {
@@ -562,7 +564,7 @@ export function createMemoryTools(options: MemoryToolOptions = {}): readonly Too
       openWorld: true,
       input: spec.input,
       ...(spec.output === undefined ? {} : { output: spec.output }),
-      execute: (input: object, context) => runMemoryTool(spec, input, context, options),
+      execute: (input: object, context) => runMemoryTool(spec, { input, context }, options),
     }),
   );
 }

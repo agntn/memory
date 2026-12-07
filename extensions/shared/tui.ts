@@ -395,23 +395,22 @@ function callMeta(
 /**
  * Describe a tool call: what it is, on what, and with which knobs turned.
  *
- * `options` is optional because the two harnesses deliver the streaming state
+ * `state` is optional because the two harnesses deliver the streaming state
  * differently; without it the line simply carries no status icon. The profile
  * moves into the meta once a more specific subject takes the description, so a
  * recall shows its question and still says where it looked.
  *
  * @param label - Human-readable tool label.
  * @param args - Untrusted tool arguments supplied by the model.
- * @param options - Current streaming state, when the harness exposes it.
- * @param symbol - Memory-specific symbol shown beside the label.
+ * @param shown - Streaming state, if any, and the label symbol.
  * @returns {StatusLine} A normalized status line for the tool call.
  */
 export function describeToolCall(
   label: string,
   args: unknown,
-  options?: RenderOptions,
-  symbol?: string,
+  shown: Readonly<{ state?: RenderOptions; symbol?: string }> = {},
 ): StatusLine {
+  const { state: options, symbol } = shown;
   const record = isRecord(args) ? args : {};
   const target = callTarget(record);
   const subject = callSubject(record);
@@ -584,18 +583,15 @@ function renderedBodyStart(body: string, isError: boolean, isPartial: boolean): 
  * still owes the reader in full. The header prints the sanitized line, so its
  * length is the one that decides which case this is.
  *
- * @param result - Tool result supplied by the harness.
- * @param isError - Whether the harness classified the result as failed.
- * @param options - Current expansion and streaming state.
+ * @param shown - Harness result, its failure flag and render state.
  * @param theme - Harness theme used for optional styling.
  * @returns {string} The status header followed by the visible result body.
  */
 export function renderToolResult(
-  result: RenderedToolResult,
-  isError: boolean,
-  options: RenderOptions,
+  shown: Readonly<{ result: RenderedToolResult; isError: boolean; options: RenderOptions }>,
   theme: StatusTheme,
 ): string {
+  const { result, isError, options } = shown;
   const line = describeToolResult(result, isError, options);
   const header = renderStatusLine(line, theme);
   const body = resultText(result);

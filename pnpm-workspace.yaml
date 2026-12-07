@@ -20,7 +20,7 @@ catalogs:
     "@agntn/tools": 0.4.2
     "@modelcontextprotocol/server": 2.4.0
   dev:
-    "@agntn/ox": 0.1.0
+    "@agntn/ox": 0.2.0
     "@earendil-works/pi-coding-agent": 1.4.0
     "@earendil-works/pi-tui": 1.4.0
     "@modelcontextprotocol/client": 2.4.0
