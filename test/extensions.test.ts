@@ -873,6 +873,20 @@ describe("OMP rows", () => {
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(20);
   });
 
+  it("never draws a row wider than a narrow terminal", () => {
+    const rendered = tool(ompTools(), "memory_get").renderResult!(
+      { content: [{ type: "text", text: "日日" }], details: {} },
+      { expanded: true, isPartial: false },
+      {},
+    );
+
+    for (const width of [1, 2, 3]) {
+      const rows = rendered.render!(width);
+      for (const row of rows)
+        expect(row.replaceAll("日", "日日").length).toBeLessThanOrEqual(width);
+    }
+  });
+
   it("draws again only when the width changes", () => {
     const rendered = tool(ompTools(), "memory_recall").renderCall!({ query: "same" }, {}, {});
 

@@ -205,6 +205,7 @@ interface Wrap {
 
 /**
  * Adds one grapheme, opening a row in the carried colors when it doesn't fit.
+ * One wider than a whole row turns into `…`, as in `@agntn/tools`.
  *
  * @param wrap - State to extend.
  * @param segment - One grapheme.
@@ -212,13 +213,14 @@ interface Wrap {
  */
 /* oxlint-disable-next-line typescript/prefer-readonly-parameter-types */
 function wrapGrapheme(wrap: Wrap, segment: string, room: number): void {
-  const size = graphemeCells(segment);
+  const wide = graphemeCells(segment) > room;
+  const size = wide ? 1 : graphemeCells(segment);
   if (wrap.used > 0 && wrap.used + size > room) {
     if (wrap.style) wrap.rows[wrap.rows.length - 1] += SGR_RESET;
     wrap.rows.push(wrap.style);
     wrap.used = 0;
   }
-  wrap.rows[wrap.rows.length - 1] += segment;
+  wrap.rows[wrap.rows.length - 1] += wide ? "…" : segment;
   wrap.used += size;
 }
 

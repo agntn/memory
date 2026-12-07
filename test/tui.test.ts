@@ -461,6 +461,11 @@ describe("cell wrapping", () => {
     ]);
   });
 
+  it("draws a grapheme wider than a whole row as an ellipsis", () => {
+    expect(wrapCells("日本a", 1)).toEqual(["…", "…", "a"]);
+    expect(wrapCells("a🔎", 2)).toEqual(["a", "🔎"]);
+  });
+
   it("gives an empty line one empty row", () => {
     expect(wrapCells("", 4)).toEqual([""]);
   });

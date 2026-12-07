@@ -28,9 +28,10 @@ import { memoryToolMeta } from "../shared/memory-tool-contract.ts";
  * @returns {string[]} The rows.
  */
 function indentedRows(line: string, width: number): string[] {
+  const room = Math.max(1, Math.floor(width));
   const indent = /^ */u.exec(line)?.[0] ?? "";
-  const room = Math.max(1, Math.floor(width) - indent.length);
-  return wrapCells(line.slice(indent.length), room).map((row) => indent + row);
+  if (indent.length >= room) return wrapCells(line.trimStart(), room);
+  return wrapCells(line.slice(indent.length), room - indent.length).map((row) => indent + row);
 }
 
 /**
