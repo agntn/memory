@@ -821,9 +821,9 @@ describe("memory MCP server", () => {
 
   describe("a client's session in _meta", () => {
     const codexMeta = {
-      "x-codex-turn-metadata": { session_id: "thread-1", thread_id: "thread-1" },
-      threadId: "thread-1",
-      sessionId: "thread-1",
+      "x-codex-turn-metadata": { session_id: "turn-session", thread_id: "thread-1" },
+      threadId: "top-thread",
+      sessionId: "top-session",
     };
 
     /* Connects a client to a fresh server and returns the bodies its remember calls send. */
