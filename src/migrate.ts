@@ -18,6 +18,9 @@ export const MIGRATED_RELATION_KINDS: ReadonlySet<string> = new Set([
 /** One relates: line: kind, id and the quoted point, the way the tools write it. */
 const relationLinePattern = /^relates: ([a-z-]+) (\S+)((?: "(?:[^"\\]|\\.)*")?)$/gmu;
 
+/** A relates: line as a replacer gets it: line, kind, id, point. */
+type RelationLine = readonly [line: string, rel: string, id: string, point: string];
+
 /** The two profiles a migration runs between. */
 export interface MemoryMigrationRoute {
   readonly from: MemoryProfile;
@@ -174,15 +177,12 @@ async function readAll(profile: MemoryProfile, step: MigrationRead): Promise<Mem
  * @returns {string} The content with the moved ids swapped in.
  */
 export function withRelationIds(content: string, ids: ReadonlyMap<string, string>): string {
-  return content.replaceAll(
-    relationLinePattern,
-    (line: string, rel: string, id: string, point: string) => {
-      const moved = ids.get(id);
-      return moved === undefined || !MIGRATED_RELATION_KINDS.has(rel)
-        ? line
-        : `relates: ${rel} ${moved}${point}`;
-    },
-  );
+  return content.replaceAll(relationLinePattern, (...[line, rel, id, point]: RelationLine) => {
+    const moved = ids.get(id);
+    return moved === undefined || !MIGRATED_RELATION_KINDS.has(rel)
+      ? line
+      : `relates: ${rel} ${moved}${point}`;
+  });
 }
 
 /**
@@ -204,10 +204,8 @@ function relationIds(content: string): string[] {
  * @returns {string} The content with `*` in place of each relation id.
  */
 function withoutRelationIds(content: string): string {
-  return content.replaceAll(
-    relationLinePattern,
-    (line: string, rel: string, _id: string, point: string) =>
-      MIGRATED_RELATION_KINDS.has(rel) ? `relates: ${rel} *${point}` : line,
+  return content.replaceAll(relationLinePattern, (...[line, rel, , point]: RelationLine) =>
+    MIGRATED_RELATION_KINDS.has(rel) ? `relates: ${rel} *${point}` : line,
   );
 }
 

@@ -2,8 +2,12 @@ import oxfmt from "@agntn/ox/oxfmt";
 import oxlint from "@agntn/ox/oxlint";
 import { defineConfig } from "vite-plus";
 
+const [severity, options] = oxlint.rules["typescript/prefer-readonly-parameter-types"];
+
 const readonlyParameterOptions = {
+  ...options,
   allow: [
+    ...options.allow,
     {
       from: "file" as const,
       name: [
@@ -64,15 +68,7 @@ const readonlyParameterOptions = {
     },
     {
       from: "lib" as const,
-      name: [
-        "AbortSignal",
-        "Date",
-        "Iterable",
-        "ReadonlyMap",
-        "ReadonlySet",
-        "RequestInit",
-        "Response",
-      ],
+      name: ["Date", "RequestInit"],
     },
     {
       from: "package" as const,
@@ -105,16 +101,15 @@ const readonlyParameterOptions = {
     },
     {
       from: "package" as const,
-      name: ["ExtensionAPI", "ExtensionContext", "ToolDefinition"],
+      name: ["ExtensionContext", "ToolDefinition"],
       package: "@earendil-works/pi-coding-agent",
     },
     {
       from: "package" as const,
-      name: ["ExtensionAPI", "ExtensionContext", "ToolDefinition"],
+      name: ["ExtensionContext"],
       package: "@oh-my-pi/pi-coding-agent",
     },
   ],
-  ignoreInferredTypes: true,
 };
 
 /** Vite+ lints, formats and tests. obuild keeps the build: `vp pack` can't stub or write licenses. */
@@ -124,7 +119,7 @@ export default defineConfig({
     ...oxlint,
     rules: {
       ...oxlint.rules,
-      "typescript/prefer-readonly-parameter-types": ["error", readonlyParameterOptions],
+      "typescript/prefer-readonly-parameter-types": [severity, readonlyParameterOptions],
     },
     overrides: [
       {

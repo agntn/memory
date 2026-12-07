@@ -782,17 +782,17 @@ class CloudflareHttpClient {
    * @param path - Path under the client's base URL.
    * @param parseResult - Parser for the envelope's `result`.
    * @param init - Fetch options; the client adds the token and the JSON content type.
-   * @param retryExcept - 5xx statuses a read gets no other try on. A write passes none.
+   *   A read adds `retryExcept`, the 5xx statuses it gets no other try on.
    * @returns {Promise<{ result: T; cursor?: string }>} The parsed result and the next cursor.
    */
   async request<T>(
     path: string,
     parseResult: (value: unknown) => T,
-    init: RequestInit = {},
-    retryExcept?: readonly number[],
+    init: RequestInit & Readonly<{ retryExcept?: readonly number[] }> = {},
   ): Promise<{ result: T; cursor?: string }> {
+    const { retryExcept, ...fetchInit } = init;
     return withCloudflareError(async () => {
-      const sent = await this.authorizedSend(path, init, retryExcept);
+      const sent = await this.authorizedSend(path, fetchInit, retryExcept);
       const { response, text, attempts } = sent;
       const parse = <R>(step: () => R): R => {
         try {
@@ -911,12 +911,10 @@ async function requestProfilePage(
   if (options.limit !== undefined) query.set("per_page", String(options.limit));
   if (options.cursor !== undefined) query.set("cursor", options.cursor);
   const suffix = query.size === 0 ? "" : `?${query}`;
-  const response = await client.request(
-    `${path}${suffix}`,
-    parseProfiles,
-    { signal: options.signal },
-    READ_RETRY_EXCEPT,
-  );
+  const response = await client.request(`${path}${suffix}`, parseProfiles, {
+    signal: options.signal,
+    retryExcept: READ_RETRY_EXCEPT,
+  });
   return {
     profiles: response.result,
     ...(response.cursor === undefined ? {} : { cursor: response.cursor }),
@@ -1075,16 +1073,12 @@ class CloudflareHttpProfile extends MemoryProfile implements CloudflareMemoryPro
   override async recall(query: string, options: RecallOptions = {}): Promise<RecallResult> {
     assertRecall(query, options);
     return (
-      await this.client.request(
-        "/recall",
-        parseRecallResult,
-        {
-          method: "POST",
-          body: JSON.stringify({ query, ...withoutSignal(options) }),
-          signal: options.signal,
-        },
-        READ_RETRY_EXCEPT,
-      )
+      await this.client.request("/recall", parseRecallResult, {
+        method: "POST",
+        body: JSON.stringify({ query, ...withoutSignal(options) }),
+        signal: options.signal,
+        retryExcept: READ_RETRY_EXCEPT,
+      })
     ).result;
   }
 
@@ -1096,12 +1090,10 @@ class CloudflareHttpProfile extends MemoryProfile implements CloudflareMemoryPro
     if (options.sessionId !== undefined) query.set("session_id", options.sessionId);
     if (options.type !== undefined) query.set("type", options.type);
     const suffix = query.size === 0 ? "" : `?${query}`;
-    const response = await this.client.request(
-      `/memories${suffix}`,
-      parseMemoryList,
-      { signal: options.signal },
-      READ_RETRY_EXCEPT,
-    );
+    const response = await this.client.request(`/memories${suffix}`, parseMemoryList, {
+      signal: options.signal,
+      retryExcept: READ_RETRY_EXCEPT,
+    });
     return {
       memories: response.result,
       ...(response.cursor === undefined ? {} : { cursor: response.cursor }),
@@ -1111,12 +1103,10 @@ class CloudflareHttpProfile extends MemoryProfile implements CloudflareMemoryPro
   override async get(memoryId: string, options: AbortOptions = {}): Promise<Memory> {
     assertString(memoryId, "Memory ID");
     return (
-      await this.client.request(
-        `/memories/${encodePath(memoryId)}`,
-        parseMemory,
-        { signal: options.signal },
-        READ_BY_ID_RETRY_EXCEPT,
-      )
+      await this.client.request(`/memories/${encodePath(memoryId)}`, parseMemory, {
+        signal: options.signal,
+        retryExcept: READ_BY_ID_RETRY_EXCEPT,
+      })
     ).result;
   }
 
@@ -1141,16 +1131,12 @@ class CloudflareHttpProfile extends MemoryProfile implements CloudflareMemoryPro
   override async getSummary(options: SummaryOptions = {}): Promise<SummaryResult> {
     assertSessionId(options.sessionId);
     return (
-      await this.client.request(
-        "/summary",
-        parseSummary,
-        {
-          method: "POST",
-          body: JSON.stringify(withoutSignal(options)),
-          signal: options.signal,
-        },
-        READ_RETRY_EXCEPT,
-      )
+      await this.client.request("/summary", parseSummary, {
+        method: "POST",
+        body: JSON.stringify(withoutSignal(options)),
+        signal: options.signal,
+        retryExcept: READ_RETRY_EXCEPT,
+      })
     ).result;
   }
 }
@@ -1186,12 +1172,10 @@ export class CloudflareNamespaceClient {
     if (options.order !== undefined) query.set("order", options.order);
     if (options.direction !== undefined) query.set("direction", options.direction);
     const suffix = query.size === 0 ? "" : `?${query}`;
-    const response = await this.client.request(
-      suffix,
-      parseNamespaces,
-      { signal: options.signal },
-      READ_RETRY_EXCEPT,
-    );
+    const response = await this.client.request(suffix, parseNamespaces, {
+      signal: options.signal,
+      retryExcept: READ_RETRY_EXCEPT,
+    });
     return {
       namespaces: response.result,
       ...(response.cursor === undefined ? {} : { cursor: response.cursor }),
@@ -1208,12 +1192,10 @@ export class CloudflareNamespaceClient {
   async get(name: string, options: AbortOptions = {}): Promise<CloudflareNamespace> {
     assertNamespaceName(name);
     return (
-      await this.client.request(
-        `/${encodePath(name)}`,
-        parseNamespace,
-        { signal: options.signal },
-        READ_RETRY_EXCEPT,
-      )
+      await this.client.request(`/${encodePath(name)}`, parseNamespace, {
+        signal: options.signal,
+        retryExcept: READ_RETRY_EXCEPT,
+      })
     ).result;
   }
 

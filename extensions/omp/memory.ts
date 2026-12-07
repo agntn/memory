@@ -54,7 +54,7 @@ function rows(text: string): { render: (width: number) => string[] } {
 
 /* OMP keeps the failure flag in the result object it hands the renderer. */
 function resultLine(result: RenderedToolResult, options: RenderOptions, theme: StatusTheme) {
-  return rows(renderToolResult(result, result.isError ?? false, options, theme));
+  return rows(renderToolResult({ result, isError: result.isError ?? false, options }, theme));
 }
 
 /**
@@ -72,8 +72,7 @@ function renderers(name: MemoryToolName, scope: ProfileParams | undefined): OmpR
           describeToolCall(
             memoryToolMeta[name].label,
             scopedCallArguments(name, args as object, scope),
-            options,
-            MEMORY_TOOL_SYMBOLS[name],
+            { state: options, symbol: MEMORY_TOOL_SYMBOLS[name] },
           ),
           theme,
         ),

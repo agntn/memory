@@ -38,19 +38,26 @@ import {
 import { memoryToolMeta } from "../shared/memory-tool-contract.ts";
 import { createTypedCommands, type TypedCommands } from "./typed-commands.ts";
 
+/** The four arguments Pi hands a result renderer. */
+type PiResultArguments = readonly [
+  result: RenderedToolResult,
+  options: RenderOptions,
+  theme: StatusTheme,
+  context?: Readonly<{ isError?: boolean }>,
+];
+
 /*
  * Render a finished call.
  *
  * Pi orders the renderer arguments `(result, options, theme, context)` and
  * reports a failure in the context. Its result object never carries the flag.
  */
-function resultLine(
-  result: RenderedToolResult,
-  options: RenderOptions,
-  theme: StatusTheme,
-  context?: Readonly<{ isError?: boolean }>,
-) {
-  return new Text(renderToolResult(result, context?.isError ?? false, options, theme), 0, 0);
+function resultLine(...[result, options, theme, context]: PiResultArguments) {
+  return new Text(
+    renderToolResult({ result, isError: context?.isError ?? false, options }, theme),
+    0,
+    0,
+  );
 }
 
 /**
@@ -68,8 +75,7 @@ function renderers(name: MemoryToolName, scope: ProfileParams | undefined): PiRe
           describeToolCall(
             memoryToolMeta[name].label,
             scopedCallArguments(name, args as object, scope),
-            context,
-            MEMORY_TOOL_SYMBOLS[name],
+            { state: context, symbol: MEMORY_TOOL_SYMBOLS[name] },
           ),
           theme,
         ),

@@ -30,8 +30,7 @@ describe("call lines", () => {
         query: "what do I know about TUI rendering",
         thinkingLevel: "medium",
       },
-      undefined,
-      "🔎",
+      { symbol: "🔎" },
     );
 
     expect(line.symbol).toBe("🔎");
@@ -117,14 +116,14 @@ describe("call lines", () => {
   });
 
   it("reads the running state from either harness", () => {
-    expect(describeToolCall("Recall", {}, { isPartial: true }).icon).toBe("pending");
-    expect(describeToolCall("Recall", {}, { isPartial: true, spinnerFrame: 2 }).icon).toBe(
-      "running",
-    );
-    expect(describeToolCall("Recall", {}, { isPartial: true, executionStarted: true }).icon).toBe(
-      "running",
-    );
-    expect(describeToolCall("Recall", {}, { isPartial: false }).icon).toBe("done");
+    expect(describeToolCall("Recall", {}, { state: { isPartial: true } }).icon).toBe("pending");
+    expect(
+      describeToolCall("Recall", {}, { state: { isPartial: true, spinnerFrame: 2 } }).icon,
+    ).toBe("running");
+    expect(
+      describeToolCall("Recall", {}, { state: { isPartial: true, executionStarted: true } }).icon,
+    ).toBe("running");
+    expect(describeToolCall("Recall", {}, { state: { isPartial: false } }).icon).toBe("done");
   });
 
   it("cuts a long subject down to one field", () => {
@@ -227,9 +226,12 @@ describe("result lines", () => {
     expect(line.spinnerFrame).toBe(2);
     expect(line.description).toBe("Searching memories");
     expect(line.badge).toBeUndefined();
-    expect(renderToolResult(result, false, { isPartial: true, spinnerFrame: 2 }, plain)).toBe(
-      "⠹ Searching memories",
-    );
+    expect(
+      renderToolResult(
+        { result: result, isError: false, options: { isPartial: true, spinnerFrame: 2 } },
+        plain,
+      ),
+    ).toBe("⠹ Searching memories");
   });
 
   it("counts the candidates behind a recall answer", () => {
@@ -279,7 +281,10 @@ describe("result rendering", () => {
     Array.from({ length: lines }, (_, index) => `line ${index + 1}`).join("\n");
 
   it("previews ten lines and counts the rest", () => {
-    const text = renderToolResult({ content: [{ text: body(14) }] }, false, {}, plain);
+    const text = renderToolResult(
+      { result: { content: [{ text: body(14) }] }, isError: false, options: {} },
+      plain,
+    );
     const rendered = text.split("\n");
 
     expect(rendered).toHaveLength(12);
@@ -289,9 +294,7 @@ describe("result rendering", () => {
 
   it("shows every line once the user expands the result", () => {
     const text = renderToolResult(
-      { content: [{ text: body(14) }] },
-      false,
-      { expanded: true },
+      { result: { content: [{ text: body(14) }] }, isError: false, options: { expanded: true } },
       plain,
     );
 
@@ -302,11 +305,12 @@ describe("result rendering", () => {
   it("cuts a long line down in the preview and shows it whole once expanded", () => {
     /** Longer than the sanitizer's own cap, or the expanded half of this proves nothing. */
     const memory = `{"content":"${"z".repeat(3000)}"}`;
-    const collapsed = renderToolResult({ content: [{ text: memory }] }, false, {}, plain);
+    const collapsed = renderToolResult(
+      { result: { content: [{ text: memory }] }, isError: false, options: {} },
+      plain,
+    );
     const opened = renderToolResult(
-      { content: [{ text: memory }] },
-      false,
-      { expanded: true },
+      { result: { content: [{ text: memory }] }, isError: false, options: { expanded: true } },
       plain,
     );
 
@@ -317,9 +321,11 @@ describe("result rendering", () => {
 
   it("keeps the indentation a listing depends on", () => {
     const text = renderToolResult(
-      { content: [{ text: "memories:\n    - id: 01M0\n    - id: 01M1" }] },
-      false,
-      {},
+      {
+        result: { content: [{ text: "memories:\n    - id: 01M0\n    - id: 01M1" }] },
+        isError: false,
+        options: {},
+      },
       plain,
     );
 
@@ -332,9 +338,7 @@ describe("result rendering", () => {
     const padded = `${"  ".repeat(10)}Failed to reach the memory service after three attempts${"  ".repeat(5)}`;
 
     const text = renderToolResult(
-      { content: [{ text: `${padded}\nsecond line` }] },
-      true,
-      {},
+      { result: { content: [{ text: `${padded}\nsecond line` }] }, isError: true, options: {} },
       plain,
     );
 
@@ -345,9 +349,7 @@ describe("result rendering", () => {
 
   it("still prints an error line the header had to cut short", () => {
     const text = renderToolResult(
-      { content: [{ text: `${"e".repeat(100)}\nsecond` }] },
-      true,
-      {},
+      { result: { content: [{ text: `${"e".repeat(100)}\nsecond` }] }, isError: true, options: {} },
       plain,
     );
 
@@ -356,9 +358,7 @@ describe("result rendering", () => {
 
   it("does not print the first error line twice", () => {
     const text = renderToolResult(
-      { content: [{ text: "Memory not found\nid: 01M0" }] },
-      true,
-      {},
+      { result: { content: [{ text: "Memory not found\nid: 01M0" }] }, isError: true, options: {} },
       plain,
     );
 
@@ -366,16 +366,17 @@ describe("result rendering", () => {
   });
 
   it("prints a header alone when the tool returned no text", () => {
-    expect(renderToolResult({ content: [], details: { id: "01M0" } }, false, {}, plain)).toBe(
-      "✓ 01M0",
-    );
+    expect(
+      renderToolResult(
+        { result: { content: [], details: { id: "01M0" } }, isError: false, options: {} },
+        plain,
+      ),
+    ).toBe("✓ 01M0");
   });
 
   it("strips control bytes out of the stored text it prints", () => {
     const text = renderToolResult(
-      { content: [{ text: `${ESC}[2J${NUL}wiped` }] },
-      false,
-      {},
+      { result: { content: [{ text: `${ESC}[2J${NUL}wiped` }] }, isError: false, options: {} },
       plain,
     );
 
@@ -384,9 +385,11 @@ describe("result rendering", () => {
 
   it("strips Unicode format and separator controls from stored text", () => {
     const text = renderToolResult(
-      { content: [{ text: `before${UNICODE_LAYOUT_CONTROLS.join("")}after` }] },
-      false,
-      {},
+      {
+        result: { content: [{ text: `before${UNICODE_LAYOUT_CONTROLS.join("")}after` }] },
+        isError: false,
+        options: {},
+      },
       plain,
     );
 
@@ -396,13 +399,15 @@ describe("result rendering", () => {
   it("skips result parts that carry no text", () => {
     const text = renderToolResult(
       {
-        content: [
-          { type: "image", data: "..." },
-          { type: "text", text: "kept" },
-        ],
+        result: {
+          content: [
+            { type: "image", data: "..." },
+            { type: "text", text: "kept" },
+          ],
+        },
+        isError: false,
+        options: {},
       },
-      false,
-      {},
       plain,
     );
 
@@ -430,9 +435,10 @@ describe("surrogate safety", () => {
 
   it("never cuts a preview line through a pair", () => {
     const body = `${"y".repeat(198)}${"\u{1F600}"}${"z".repeat(50)}`;
-    const preview = renderToolResult({ content: [{ text: body }] }, false, {}, plain).split(
-      "\n",
-    )[1];
+    const preview = renderToolResult(
+      { result: { content: [{ text: body }] }, isError: false, options: {} },
+      plain,
+    ).split("\n")[1];
 
     expect(lone.test(preview!)).toBe(false);
   });
