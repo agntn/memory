@@ -107,18 +107,15 @@ declare global {
 
 /**
  * Live `src/` for a checkout's `.ts` copy, the package core anywhere else.
+ * Both specifiers stay literal: compiled OMP rewrites bare imports only in modules it can see coming.
  * @returns {Promise<MemoryModule>} The memory module, loaded once.
  */
 function loadMemory(): Promise<MemoryModule> {
-  if (!memoryModulePromise) {
-    const sourceUrl = import.meta.bundled
-      ? undefined
-      : new URL("../../src/index.ts", import.meta.url);
-    memoryModulePromise =
-      sourceUrl && existsSync(fileURLToPath(sourceUrl))
-        ? import(sourceUrl.href).then((memory) => memory as MemoryModule)
-        : import("@agntn/memory").then((memory) => memory as unknown as MemoryModule);
-  }
+  memoryModulePromise ??=
+    !import.meta.bundled &&
+    existsSync(fileURLToPath(new URL("../../src/index.ts", import.meta.url)))
+      ? import("../../src/index.ts").then((memory) => memory as MemoryModule)
+      : import("@agntn/memory").then((memory) => memory as unknown as MemoryModule);
   return memoryModulePromise;
 }
 
