@@ -27,7 +27,7 @@ import {
   wrapCells,
 } from "../shared/tui.ts";
 import { memoryToolMeta } from "../shared/memory-tool-contract.ts";
-import { createTypedCommands } from "./typed-commands.ts";
+import { createTypedCommands, type TypedCommands } from "./typed-commands.ts";
 
 /**
  * Wraps one line, keeping its leading indent on every row.
@@ -130,38 +130,95 @@ function isSubagent(ctx: ExtensionContext): boolean {
   return ctx.agent?.kind === "sub";
 }
 
+/** One OMP session's ingest: its buffer and router, its typed commands and its own session ID. */
+interface SessionIngest {
+  readonly hooks: IngestHooks;
+  readonly commands: TypedCommands;
+  readonly context: TurnContext;
+}
+
+/** Each session's ingest by ID, since `/new` and resume keep the runner and change the ID. */
+interface SessionIngests {
+  /** The ingest of the session an event belongs to. */
+  readonly of: (ctx: ExtensionContext) => SessionIngest;
+  /** Send what other sessions still hold, each under its own ID, and drop them. */
+  readonly flushOthers: (ctx: ExtensionContext) => Promise<void>;
+  /** Send what every session still holds. */
+  readonly flushAll: () => Promise<void>;
+}
+
+/**
+ * Keep each session's buffer apart, so a switch never sends old messages under the new ID.
+ *
+ * @param create - Builds the background ingest of one session.
+ * @returns {SessionIngests} The sessions by ID.
+ */
+function createSessionIngests(create: () => IngestHooks): SessionIngests {
+  const sessions = new Map<string | undefined, SessionIngest>();
+  const flush = async (keys: readonly (string | undefined)[]) => {
+    for (const key of keys) {
+      const session = sessions.get(key)!;
+      sessions.delete(key);
+      await session.hooks.shutdown(session.context);
+    }
+  };
+  return {
+    of(ctx) {
+      const context = turnContext(ctx);
+      const known = sessions.get(context.sessionId);
+      if (known !== undefined) return known;
+      const session = { hooks: create(), commands: createTypedCommands(), context };
+      sessions.set(context.sessionId, session);
+      return session;
+    },
+    flushOthers: (ctx) => {
+      const current = hostSessionId("omp", ctx);
+      return flush([...sessions.keys()].filter((key) => key !== current));
+    },
+    flushAll: () => flush([...sessions.keys()]),
+  };
+}
+
 /**
  * Feed the main session's conversation to `memory_ingest` every few turns and on shutdown.
  *
  * @param omp - OMP's extension API.
- * @param hooks - The background ingest of this session.
+ * @param sessions - The background ingest of each session.
  */
-function ingestEveryTurns(omp: ExtensionAPI, hooks: IngestHooks): void {
+function ingestEveryTurns(omp: ExtensionAPI, sessions: SessionIngests): void {
   omp.on("session_start", (_event, ctx) => {
-    if (!isSubagent(ctx)) hooks.sessionStart(ctx.cwd);
+    if (!isSubagent(ctx)) sessions.of(ctx).hooks.sessionStart(ctx.cwd);
+  });
+  omp.on("session_switch", async (_event, ctx) => {
+    if (isSubagent(ctx)) return;
+    await sessions.flushOthers(ctx);
+    sessions.of(ctx).hooks.sessionStart(ctx.cwd);
   });
   omp.on("before_agent_start", async (_event, ctx) => {
     if (isSubagent(ctx)) return undefined;
-    const content = await hooks.runNotice(routeHost(ctx));
+    const content = await sessions.of(ctx).hooks.runNotice(routeHost(ctx));
     if (content === undefined) return undefined;
     return { message: { customType: "agntn-memory", content, display: true } };
   });
-  omp.on("tool_result", (event) => {
-    hooks.toolResult(event);
+  omp.on("tool_result", (event, ctx) => {
+    if (!isSubagent(ctx)) sessions.of(ctx).hooks.toolResult(event);
   });
-  const commands = createTypedCommands();
   omp.on("input", (event, ctx) => {
-    commands.typed(event.text, ctx.isIdle());
+    if (!isSubagent(ctx)) sessions.of(ctx).commands.typed(event.text, ctx.isIdle());
   });
   omp.on("message_end", async (event, ctx) => {
-    const message = isSubagent(ctx) ? undefined : commands.written(event.message);
+    if (isSubagent(ctx)) return;
+    const { commands, hooks } = sessions.of(ctx);
+    const message = commands.written(event.message);
     if (message !== undefined) await hooks.message(message, routeHost(ctx));
   });
   omp.on("turn_end", (_event, ctx) => {
-    if (!isSubagent(ctx)) hooks.turn(turnContext(ctx));
+    if (isSubagent(ctx)) return;
+    const { hooks, context } = sessions.of(ctx);
+    hooks.turn(context);
   });
   omp.on("session_shutdown", async (_event, ctx) => {
-    if (!isSubagent(ctx)) await hooks.shutdown(turnContext(ctx));
+    if (!isSubagent(ctx)) await sessions.flushAll();
   });
 }
 
@@ -174,7 +231,8 @@ export default function memoryExtension(omp: ExtensionAPI) {
       ...(scope === undefined ? {} : { fallback: scope }),
       projects: configuredProjects(),
     };
-    ingestEveryTurns(omp, createIngestHooks({ routes, every, configPath: memoryConfigPath() }));
+    const create = () => createIngestHooks({ routes, every, configPath: memoryConfigPath() });
+    ingestEveryTurns(omp, createSessionIngests(create));
   }
   const tools = createMemoryTools({
     scope,

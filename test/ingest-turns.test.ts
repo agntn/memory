@@ -1801,9 +1801,12 @@ function loadOmp(): Map<string, Handler> {
   return handlers;
 }
 
-/* An OMP event context, the main session's unless the subagent flag says otherwise. */
-function ompContext(options: Readonly<{ subagent?: boolean; idle?: boolean }> = {}) {
-  const sessionId = options.subagent === true ? "omp-subagent-456" : "omp-session-123";
+/* An OMP event context, the main session's unless the options name another. */
+function ompContext(
+  options: Readonly<{ subagent?: boolean; idle?: boolean; session?: string }> = {},
+) {
+  const sessionId =
+    options.session ?? (options.subagent === true ? "omp-subagent-456" : "omp-session-123");
   return {
     cwd: "/workspace/movie-enigma",
     sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined },
@@ -1889,6 +1892,39 @@ describe("OMP turn ingest", () => {
         params.messages.map(({ content }) => content),
       ]),
     ).toEqual([[hostSessionId("omp", ompContext()), ["Fix the parser."]]]);
+  });
+
+  it("sends a session's buffer under its own ID when /new starts another", async () => {
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "2");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const handlers = loadOmp();
+    const messageEnd = handlers.get("message_end")!;
+    const before = ompContext();
+    const after = ompContext({ session: "omp-session-789" });
+    const sent = () =>
+      scoped(ingest).map(([params]) => [
+        params.sessionId,
+        params.messages.map(({ content }) => content),
+      ]);
+
+    await handlers.get("input")!({ text: "/tidy notes" }, before);
+    await messageEnd({ message: { role: "user", content: "Old plan." } }, before);
+    await handlers.get("turn_end")!({}, before);
+    await handlers.get("input")!({ text: "/tidy plans" }, before);
+    await handlers.get("session_switch")!({ reason: "new" }, after);
+    expect(sent()).toEqual([[hostSessionId("omp", before), ["/tidy notes"]]]);
+
+    await messageEnd({ message: { role: "user", content: "New plan." } }, after);
+    await handlers.get("turn_end")!({}, after);
+    await handlers.get("session_shutdown")!({}, after);
+    expect(sent()).toEqual([
+      [hostSessionId("omp", before), ["/tidy notes"]],
+      [hostSessionId("omp", after), ["New plan."]],
+    ]);
   });
 
   it("ingests the command typed into an idle session, not what OMP made of it", async () => {
