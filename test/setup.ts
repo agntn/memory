@@ -18,7 +18,7 @@ const hostEnvironment = [
   "AGNTN_MEMORY_REDACT",
   "AGNTN_MEMORY_INGEST_TURNS",
   "AGNTN_MEMORY_AGENT_NAMESPACE",
-  "PI_CODING_AGENT_DIR",
+  "XDG_CONFIG_HOME",
   "CLAUDE_PROJECT_DIR",
   "CLAUDE_CODE_SESSION_ID",
   "OPENCODE_SESSION_ID",
@@ -30,11 +30,10 @@ const hostEnvironment = [
 
 for (const name of hostEnvironment) delete process.env[name];
 
-// The Pi scope falls back to a file under the home directory, which delete
-// cannot neutralize, so point the agent directory somewhere that cannot exist.
-process.env.PI_CODING_AGENT_DIR = "/nonexistent/agntn-memory-tests";
+/* The settings file falls back to ~/.config, so point it somewhere that can't exist. */
+process.env.XDG_CONFIG_HOME = "/nonexistent/agntn-memory-tests";
 
-/** Pi ingests by default; a test that needs it sets its own count. */
+/** Pi and OMP ingest by default; a test that needs it sets its own count. */
 process.env.AGNTN_MEMORY_INGEST_TURNS = "0";
 
 // Without an env token the memory tools ask the cf CLI for its OAuth session,

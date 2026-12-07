@@ -82,7 +82,7 @@ afterEach(() => {
 
 describe("memory extensions", () => {
   it("registers the complete Pi tool surface", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     const tools = piTools();
 
     expect(tools.map((tool) => tool.name)).toEqual(expectedNames);
@@ -94,7 +94,7 @@ describe("memory extensions", () => {
   });
 
   it("hands a Pi codemode script the memory_list cursor as data", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
     vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
     const entry = {
@@ -133,7 +133,7 @@ describe("memory extensions", () => {
   });
 
   it("gives every Pi tool one sentence in the prompt, not its description", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
 
     for (const { name, promptSnippet, description } of piTools()) {
       expect(promptSnippet, name).toMatch(/^[^\n]+\.$/u);
@@ -352,7 +352,7 @@ describe("memory extensions", () => {
   });
 
   it("moves a lone Pi id into memoryIds and leaves every other shape to validation", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     const { prepareArguments } = tool(piTools(), "memory_get");
     const call = { namespace: "research", profile: "project" };
     const native = { ...call, memoryIds: ["mem-1"] };
@@ -366,7 +366,7 @@ describe("memory extensions", () => {
   });
 
   it("parses Pi copies and fields sent as JSON text and leaves other text to validation", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     const tools = piTools();
     const remember = tool(tools, "memory_remember").prepareArguments!;
     const supersede = tool(tools, "memory_supersede").prepareArguments!;
@@ -390,7 +390,7 @@ describe("memory extensions", () => {
     expect(remember(misshapen)).toBe(misshapen);
   });
 
-  it("binds Pi operational tools from its agent-local scope file", async () => {
+  it("binds Pi operational tools from the settings file", async () => {
     const agentDir = mkdtempSync(join(tmpdir(), "agntn-memory-pi-"));
     mkdirSync(join(agentDir, "agntn"), { recursive: true });
     try {
@@ -398,7 +398,7 @@ describe("memory extensions", () => {
         join(agentDir, "agntn", "memory.json"),
         JSON.stringify({ namespace: "default", profile: "oritwoen" }),
       );
-      vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+      vi.stubEnv("XDG_CONFIG_HOME", agentDir);
       const tools = piTools();
       const remember = tools.find((tool) => tool.name === "memory_remember") as
         | (RegisteredTool & {
@@ -432,18 +432,18 @@ describe("memory extensions", () => {
     }
   });
 
-  it("fails closed when Pi's scope file cannot be read", () => {
+  it("fails closed when the settings file cannot be read", () => {
     const agentDir = mkdtempSync(join(tmpdir(), "agntn-memory-pi-"));
     mkdirSync(join(agentDir, "agntn"), { recursive: true });
     try {
       mkdirSync(join(agentDir, "agntn", "memory.json"), { recursive: true });
-      vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+      vi.stubEnv("XDG_CONFIG_HOME", agentDir);
 
       expect(() =>
         piMemoryExtension({
           registerTool() {},
         } as unknown as PiExtensionAPI),
-      ).toThrow("Cannot read Pi memory scope");
+      ).toThrow("Cannot read memory settings");
     } finally {
       rmSync(agentDir, { recursive: true, force: true });
     }
@@ -689,7 +689,7 @@ function tool(tools: RegisteredTool[], name: string): RegisteredTool {
 
 describe("memory tool renderers", () => {
   it("renders a Pi call line with Pi's argument order", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     const recall = tool(piTools(), "memory_recall");
 
     const { text } = recall.renderCall!(
@@ -759,7 +759,7 @@ describe("memory tool renderers", () => {
   });
 
   it("reads a Pi failure from the render context, which is the only place it is", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     const get = tool(piTools(), "memory_get");
 
     const { text } = get.renderResult!(
@@ -787,7 +787,7 @@ describe("memory tool renderers", () => {
   });
 
   it("keeps the tool name out of the result line both harnesses print below the call", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     const result = {
       content: [{ type: "text", text: "stored" }],
       details: { id: "01M0", type: "fact" },
@@ -801,7 +801,7 @@ describe("memory tool renderers", () => {
   });
 
   it("uses the same memory-specific emoji in both harnesses", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
 
     const calls = [
       tool(piTools(), "memory_remember").renderCall!({ content: "keep this" }, painted, {}),
@@ -812,7 +812,7 @@ describe("memory tool renderers", () => {
   });
 
   it("draws no state icon when Pi gives the call renderer no context", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
 
     const bare = drawnText(tool(piTools(), "memory_remember").renderCall!({ content: "x" }, {}));
     const pending = drawnText(
@@ -823,7 +823,7 @@ describe("memory tool renderers", () => {
   });
 
   it("strips terminal control sequences out of arguments in both harnesses", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     const query = `${String.fromCodePoint(27)}[2Jwiped${String.fromCodePoint(0)}query`;
 
     const pi = tool(piTools(), "memory_recall").renderCall!({ query }, painted, {});

@@ -27,8 +27,8 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 const root = path.resolve(import.meta.dirname, "..");
 
 // Assert the raw multi-profile surface even when the contributor's shell carries
-// the bound production scope, and keep the Pi file fallback away from any real
-// ~/.pi configuration. The credentials are fake on purpose: every request must
+// the bound production scope, and keep the settings file fallback away from any
+// real ~/.config. The credentials are fake on purpose: every request must
 // end in the fetch stub below, and a request that escapes the stub then dies on
 // Cloudflare's auth check instead of writing under a real account.
 for (const key of [
@@ -40,7 +40,7 @@ for (const key of [
 ]) {
   delete process.env[key];
 }
-process.env.PI_CODING_AGENT_DIR = "/nonexistent/agntn-memory-packed-test";
+process.env.XDG_CONFIG_HOME = "/nonexistent/agntn-memory-packed-test";
 process.env.AGNTN_CLOUDFLARE_ACCOUNT_ID = "packed-account";
 process.env.CLOUDFLARE_API_TOKEN = "packed-token";
 
