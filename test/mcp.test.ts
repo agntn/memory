@@ -896,6 +896,45 @@ describe("memory MCP server", () => {
     ]);
   });
 
+  it("reads one memory by memoryId and refuses memoryId next to memoryIds", async () => {
+    vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        urls.push(String(input));
+        return Response.json({ success: true, result: storedMemory("mem-1") });
+      }),
+    );
+    const client = await connectTestClient();
+    const scope = { namespace: "single-id", profile: "agent" };
+
+    const listed = await client.listTools();
+    const read = await client.callTool({
+      name: "memory_get",
+      arguments: { ...scope, memoryId: "mem-1" },
+    });
+    const refusals = await Promise.all(
+      [{ memoryId: "mem-1", memoryIds: ["mem-2"] }, {}].map((ids) =>
+        client.callTool({ name: "memory_get", arguments: { ...scope, ...ids } }),
+      ),
+    );
+
+    const schema = listed.tools.find((tool) => tool.name === "memory_get")?.inputSchema;
+    expect(schema?.properties).toHaveProperty("memoryId");
+    expect(schema?.required).not.toContain("memoryIds");
+    expect(read.isError).not.toBe(true);
+    expect(read.content).toEqual([{ type: "text", text: expect.stringContaining('"id":"mem-1"') }]);
+    expect(urls).toEqual([expect.stringContaining("/profiles/agent/memories/mem-1")]);
+    for (const refused of refusals) {
+      expect(refused.isError).toBe(true);
+      expect(refused.content).toEqual([
+        { type: "text", text: "Invalid arguments: pass exactly one of memoryIds and memoryId" },
+      ]);
+    }
+  });
+
   it("rejects memory content the service would refuse for its size", async () => {
     const client = await connectTestClient();
 

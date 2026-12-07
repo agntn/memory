@@ -159,7 +159,7 @@ export const memoryToolMeta = {
   },
   memory_get: {
     label: "Get Memories",
-    description: `Get up to ${MAX_TOOL_EXPAND} memories, including their content, by exact identifier in one call. Duplicate ids are read once and records return in request order; when only some reads fail, those entries carry an error message instead of a record. A memory whose updatedAt is later than its createdAt was superseded at that moment by a newer memory on its topic: it stays readable here but is hidden from memory_list and memory_recall. With reportSuccessor, each such record also names the memory that replaced it. With reportRelations, each record also lists the memories whose relates: lines name it, as far as recall found them. ${MEMORY_SUMMARY_TRUST_GUIDANCE} An identifier that does not exist comes back as a server error rather than a not-found result, and so does a memory_recall candidate marked kind: message, which is a raw ingested message with no memory record behind it.`,
+    description: `Get up to ${MAX_TOOL_EXPAND} memories, including their content, by exact identifier in one call: memoryId for one, memoryIds for several. Duplicate ids are read once and records return in request order; when only some reads fail, those entries carry an error message instead of a record. A memory whose updatedAt is later than its createdAt was superseded at that moment by a newer memory on its topic: it stays readable here but is hidden from memory_list and memory_recall. With reportSuccessor, each such record also names the memory that replaced it. With reportRelations, each record also lists the memories whose relates: lines name it, as far as recall found them. ${MEMORY_SUMMARY_TRUST_GUIDANCE} An identifier that does not exist comes back as a server error rather than a not-found result, and so does a memory_recall candidate marked kind: message, which is a raw ingested message with no memory record behind it.`,
   },
   memory_delete: {
     label: "Delete Memory",
@@ -268,7 +268,9 @@ export const memoryFieldDescriptions = {
   memoryType: "Filter by the type the service assigned when the memory was written.",
   memoryId: "Exact memory identifier from memory_list, memory_remember, or memory_recall.",
   memoryIds:
-    "Exact memory identifiers from memory_list, memory_remember, or memory_recall, in an array even for one. Each unique id costs one read.",
+    "Exact memory identifiers from memory_list, memory_remember, or memory_recall. Each unique id costs one read.",
+  getMemoryId:
+    "One exact memory identifier, the id field of a record from memory_list, memory_remember, or memory_recall. Pass it or memoryIds, not both.",
   getReportSuccessor:
     "Name the memory that replaced each superseded record, which the service never says. Costs one listing page per supersession moment, up to five when the minute before it was busy. A successor deleted or superseded since isn't listed, so its list comes back empty.",
   getReportRelations: `List the memories whose relates: lines name each record. Costs one recall and up to ${MAX_TOOL_EXPAND} reads per record. Only memories recall ranked for the id are checked, so an empty list proves nothing.`,

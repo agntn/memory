@@ -97,6 +97,8 @@ interface MemoryToolSpec {
   readonly reach: ScopeReach;
   /** The tool writes `content` verbatim, so the host's and the caller's fields go at its end. */
   readonly stamped?: true;
+  /** Reshapes validated arguments into the ones the executor takes. */
+  readonly normalize?: (input: object) => object;
   readonly snippet: string;
   readonly guidelines: readonly string[];
   readonly operation: keyof typeof MemoryTools.memoryToolExecutors;
@@ -204,6 +206,21 @@ function assertWholeScope(input: object, scope: ProfileParams | undefined): void
 }
 
 /**
+ * One id list for the executor, whichever of the two fields the call used.
+ *
+ * @param input - Arguments the core validated.
+ * @returns {object} The arguments with `memoryIds` only.
+ * @throws {ToolInputError} Unless exactly one of the two is present.
+ */
+function memoryIdList(input: object): object {
+  const { memoryId, ...rest } = input as { memoryId?: string; memoryIds?: readonly string[] };
+  if ((memoryId === undefined) === (rest.memoryIds === undefined)) {
+    throw new ToolInputError(["Invalid arguments: pass exactly one of memoryIds and memoryId"]);
+  }
+  return memoryId === undefined ? rest : { ...rest, memoryIds: [memoryId] };
+}
+
+/**
  * Keep a binding's calls, copies included, in its own namespace.
  *
  * @param params - Arguments with the default scope filled in.
@@ -294,7 +311,7 @@ async function runMemoryTool(
   context: ToolCallContext,
   surface: MemoryToolOptions,
 ): Promise<MemoryToolResult> {
-  const params = scopedParams(spec, input, context.host, surface);
+  const params = scopedParams(spec, spec.normalize?.(input) ?? input, context.host, surface);
   const stopProgress = startProgress(spec, params, context);
   let tools: typeof MemoryTools | undefined;
   try {
@@ -453,6 +470,7 @@ function memoryToolSpecs(options: MemoryToolOptions): readonly MemoryToolSpec[] 
       input: schemas.getParameters,
       effect: "read",
       reach: "profile",
+      normalize: memoryIdList,
       snippet: "Read whole memories by exact id, superseded ones included.",
       guidelines: ["Use exact memory ids returned by another memory tool."],
       operation: "get",
