@@ -1,5 +1,5 @@
 import { registerOmpTools, type OmpRenderers } from "@agntn/tools/omp";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import {
   createMemoryTools,
   hostSessionId,
@@ -7,8 +7,16 @@ import {
   scopedCallArguments,
 } from "../shared/memory-tool-definitions.ts";
 import { hostMemoryFields } from "../shared/memory-fields.ts";
+import { createIngestHooks, type IngestHooks } from "../shared/memory-ingest-hooks.ts";
+import type { RouteHost } from "../shared/memory-ingest-routes.ts";
+import type { TurnContext } from "../shared/memory-ingest-turns.ts";
 import { hostRepository } from "../shared/memory-project-scope.ts";
-import { configuredMemoryScope } from "../shared/memory-scope.ts";
+import {
+  configuredHarnessScope,
+  configuredIngestTurns,
+  configuredProjects,
+  harnessConfigPath,
+} from "../shared/memory-scope.ts";
 import type { ProfileParams } from "../shared/memory-tools.types.ts";
 import type { RenderedToolResult, RenderOptions, StatusTheme } from "../shared/tui.ts";
 import {
@@ -19,6 +27,7 @@ import {
   wrapCells,
 } from "../shared/tui.ts";
 import { memoryToolMeta } from "../shared/memory-tool-contract.ts";
+import { createTypedCommands } from "./typed-commands.ts";
 
 /**
  * Wraps one line, keeping its leading indent on every row.
@@ -81,9 +90,93 @@ function renderers(name: MemoryToolName, scope: ProfileParams | undefined): OmpR
   };
 }
 
+/**
+ * Session and warning channel of the conversation behind an OMP event.
+ *
+ * @param ctx - OMP's context for the event.
+ * @returns {TurnContext} What the turn ingest needs from it.
+ */
+function turnContext(ctx: ExtensionContext): TurnContext {
+  return {
+    sessionId: hostSessionId("omp", ctx),
+    warn: (message) => {
+      ctx.ui.notify(message, "warning");
+    },
+  };
+}
+
+/**
+ * What the router reads from an OMP event's context; OMP keeps the system prompt in parts.
+ *
+ * @param ctx - OMP's context for the event.
+ * @returns {RouteHost} The working directory, session file, prompt and warning channel.
+ */
+function routeHost(ctx: ExtensionContext): RouteHost {
+  return {
+    cwd: ctx.cwd,
+    sessionFile: () => ctx.sessionManager.getSessionFile(),
+    systemPrompt: () => ctx.getSystemPrompt().join("\n\n"),
+    warn: turnContext(ctx).warn,
+  };
+}
+
+/**
+ * Whether the event comes from a subagent; OMP without `ctx.agent` counts as the main session.
+ *
+ * @param ctx - OMP's context for the event.
+ * @returns {boolean} True inside a task, eval or `/tan` subagent.
+ */
+function isSubagent(ctx: ExtensionContext): boolean {
+  return ctx.agent?.kind === "sub";
+}
+
+/**
+ * Feed the main session's conversation to `memory_ingest` every few turns and on shutdown.
+ *
+ * @param omp - OMP's extension API.
+ * @param hooks - The background ingest of this session.
+ */
+function ingestEveryTurns(omp: ExtensionAPI, hooks: IngestHooks): void {
+  omp.on("session_start", (_event, ctx) => {
+    if (!isSubagent(ctx)) hooks.sessionStart(ctx.cwd);
+  });
+  omp.on("before_agent_start", async (_event, ctx) => {
+    if (isSubagent(ctx)) return undefined;
+    const content = await hooks.runNotice(routeHost(ctx));
+    if (content === undefined) return undefined;
+    return { message: { customType: "agntn-memory", content, display: true } };
+  });
+  omp.on("tool_result", (event) => {
+    hooks.toolResult(event);
+  });
+  const commands = createTypedCommands();
+  omp.on("input", (event, ctx) => {
+    commands.typed(event.text, ctx.isIdle());
+  });
+  omp.on("message_end", async (event, ctx) => {
+    const message = isSubagent(ctx) ? undefined : commands.written(event.message);
+    if (message !== undefined) await hooks.message(message, routeHost(ctx));
+  });
+  omp.on("turn_end", (_event, ctx) => {
+    hooks.turn(turnContext(ctx));
+  });
+  omp.on("session_shutdown", (_event, ctx) => hooks.shutdown(turnContext(ctx)));
+}
+
 export default function memoryExtension(omp: ExtensionAPI) {
   omp.setLabel("Memory");
-  const scope = configuredMemoryScope();
+  const scope = configuredHarnessScope("omp");
+  const every = configuredIngestTurns("omp");
+  if (every !== undefined) {
+    const routes = {
+      ...(scope === undefined ? {} : { fallback: scope }),
+      projects: configuredProjects("omp"),
+    };
+    ingestEveryTurns(
+      omp,
+      createIngestHooks({ routes, every, configPath: harnessConfigPath("omp") }),
+    );
+  }
   const tools = createMemoryTools({
     scope,
     fields: hostMemoryFields("omp"),

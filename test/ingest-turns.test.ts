@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI as OmpExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import piMemoryExtension from "../extensions/pi/memory.ts";
+import ompMemoryExtension from "../extensions/omp/memory.ts";
 import {
   MemoryHttpError,
   MemoryNetworkError,
@@ -14,7 +16,8 @@ import { execFileSync } from "node:child_process";
 import { createTurnIngest, ingestMessages } from "../extensions/shared/memory-ingest-turns.ts";
 import {
   configuredPiOpenBotChannels,
-  configuredPiProjects,
+  configuredProjects,
+  harnessConfigPath,
 } from "../extensions/shared/memory-scope.ts";
 import { DatabaseSync } from "node:sqlite";
 import { openBotDatabasePath, openBotSegments } from "../extensions/shared/memory-openbot.ts";
@@ -99,7 +102,7 @@ function widgetsRepo(origin = "https://github.com/acme/widgets"): string {
   return repo;
 }
 
-/* A Pi agent folder whose `agntn/memory.json` holds this config, set as the agent directory. */
+/* An agent folder holding this `agntn/memory.json`, the one Pi and OMP both read. */
 function piConfig(config: object): string {
   const piDir = mkdtempSync(join(tmpdir(), "agntn-memory-pi-"));
   mkdirSync(join(piDir, "agntn"), { recursive: true });
@@ -1481,7 +1484,7 @@ describe("Pi turn ingest", () => {
       },
     });
     try {
-      expect([...configuredPiProjects()]).toEqual([
+      expect([...configuredProjects("pi")]).toEqual([
         ["acme-research/*", { namespace: "acme" }],
         ["acme-research/old-widgets", { namespace: "acme", profile: "widgets-legacy" }],
         ["acme/scratch", null],
@@ -1502,7 +1505,7 @@ describe("Pi turn ingest", () => {
   ])("refuses a malformed projects map: %j", (projects, message) => {
     const piDir = piConfig({ projects });
     try {
-      expect(() => configuredPiProjects()).toThrow(message);
+      expect(() => configuredProjects("pi")).toThrow(message);
     } finally {
       rmSync(piDir, { recursive: true, force: true });
     }
@@ -1780,5 +1783,142 @@ describe("Pi turn ingest", () => {
       32_768, 7_232,
     ]);
     expect(chunks.map(({ content }) => content).join("")).toBe("ą".repeat(20_000));
+  });
+});
+
+/* Load the OMP extension and keep the event handlers it registers. */
+function loadOmp(): Map<string, Handler> {
+  const handlers = new Map<string, Handler>();
+  ompMemoryExtension({
+    typebox: { Type: { Unsafe: (schema: unknown) => schema } },
+    setLabel() {},
+    registerTool() {},
+    on(event: string, handler: Handler) {
+      handlers.set(event, handler);
+    },
+  } as unknown as OmpExtensionAPI);
+  return handlers;
+}
+
+/* An OMP event context, the main session's unless the subagent flag says otherwise. */
+function ompContext(options: Readonly<{ subagent?: boolean; idle?: boolean }> = {}) {
+  return {
+    cwd: "/workspace/movie-enigma",
+    sessionManager: { getSessionId: () => "omp-session-123", getSessionFile: () => undefined },
+    ui: { notify },
+    getSystemPrompt: () => ["You are OMP."],
+    agent: { kind: options.subagent === true ? "sub" : "main" },
+    isIdle: () => options.idle ?? true,
+  };
+}
+
+describe("OMP turn ingest", () => {
+  it("keeps each harness's settings in its own agent folder", () => {
+    const homeDirectory = "/home/ori";
+    const path = (...parts: string[]) => join(homeDirectory, ...parts, "agntn", "memory.json");
+    expect([
+      harnessConfigPath("pi", { env: {}, homeDirectory }),
+      harnessConfigPath("omp", { env: {}, homeDirectory }),
+      harnessConfigPath("omp", { env: { PI_CONFIG_DIR: ".omp-dev" }, homeDirectory }),
+      harnessConfigPath("omp", { env: { PI_CODING_AGENT_DIR: "~/work/agent" }, homeDirectory }),
+    ]).toEqual([
+      path(".pi", "agent"),
+      path(".omp", "agent"),
+      path(".omp-dev", "agent"),
+      path("work", "agent"),
+    ]);
+  });
+
+  it("takes the interval and project map from OMP's settings file", async () => {
+    const repo = widgetsRepo();
+    const agentDir = piConfig({
+      namespace: "notes",
+      profile: "main",
+      ingestTurns: 2,
+      projects: { "acme/*": "research/*" },
+    });
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    try {
+      const handlers = loadOmp();
+      const inRepo = { ...ompContext(), cwd: repo };
+      await handlers.get("message_end")!({ message: { role: "user", content: "first" } }, inRepo);
+      await handlers.get("turn_end")!({}, inRepo);
+      expect(ingest).not.toHaveBeenCalled();
+      await handlers.get("message_end")!({ message: { role: "user", content: "second" } }, inRepo);
+      await handlers.get("turn_end")!({}, inRepo);
+      await handlers.get("session_shutdown")!({}, inRepo);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(agentDir, { recursive: true, force: true });
+    }
+
+    expect(
+      scoped(ingest).map(([params]) => [
+        `${params.namespace}/${params.profile}`,
+        params.messages.map(({ content }) => content),
+      ]),
+    ).toEqual([
+      ["research/widgets", ["first", "second"]],
+      ["default/research", ["first", "second"]],
+    ]);
+  });
+
+  it("leaves a subagent's conversation out", async () => {
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const handlers = loadOmp();
+    const messageEnd = handlers.get("message_end")!;
+    const subagent = ompContext({ subagent: true });
+
+    await messageEnd({ message: { role: "user", content: "Scout the parser." } }, subagent);
+    await handlers.get("turn_end")!({}, subagent);
+    await messageEnd({ message: { role: "user", content: "Fix the parser." } }, ompContext());
+    await handlers.get("session_shutdown")!({}, ompContext());
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["Fix the parser."]);
+  });
+
+  it("ingests the command typed into an idle session, not what OMP made of it", async () => {
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
+    vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
+    const ingest = vi
+      .spyOn(memoryToolExecutors, "ingest")
+      .mockResolvedValue({ content: [{ type: "text", text: "submitted" }], details: {} });
+    const handlers = loadOmp();
+    const input = handlers.get("input")!;
+    const ended = (message: object) => handlers.get("message_end")!({ message }, ompContext());
+    const busy = ompContext({ idle: false });
+
+    await input({ text: "/tidy notes" }, ompContext());
+    await ended({ role: "user", content: "Always tidy notes first." });
+    await input({ text: "/skill:review the diff" }, ompContext());
+    await ended({ role: "user", content: "Continue.", synthetic: true });
+    await ended({ role: "user", content: "Plan reminder.", attribution: "agent" });
+    await ended({
+      role: "custom",
+      customType: "skill-prompt",
+      attribution: "user",
+      content: "Be strict.\n\nthe diff",
+    });
+    await input({ text: "/tidy plans" }, busy);
+    await ended({ role: "user", content: "Always tidy plans first." });
+    await input({ text: "/model" }, ompContext());
+    await input({ text: "hello" }, ompContext());
+    await ended({ role: "user", content: "hello" });
+    await handlers.get("session_shutdown")!({}, ompContext());
+
+    expect(
+      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
+    ).toEqual(["/tidy notes", "/skill:review the diff", "Always tidy plans first.", "hello"]);
   });
 });

@@ -13,13 +13,13 @@ import {
 
 export const MEMORY_NAMESPACE_ENV = "AGNTN_MEMORY_NAMESPACE";
 export const MEMORY_PROFILE_ENV = "AGNTN_MEMORY_PROFILE";
-/** Pi's memory settings, under the agent folder next to the other agntn packages' files. */
-export const PI_MEMORY_CONFIG_PATH = join("agntn", "memory.json");
+/** A harness's memory settings, in its agent folder next to the other agntn packages' files. */
+export const MEMORY_CONFIG_PATH = join("agntn", "memory.json");
 export const MEMORY_INGEST_TURNS_ENV = "AGNTN_MEMORY_INGEST_TURNS";
 export const MEMORY_AGENT_NAMESPACE_ENV = "AGNTN_MEMORY_AGENT_NAMESPACE";
 /** An OpenBot agent's namespace is its name unless a template says otherwise. */
 export const DEFAULT_AGENT_NAMESPACE_TEMPLATE = "{name}";
-/** Turns between Pi's background ingests when nothing sets a count. */
+/** Turns between background ingests when nothing sets a count. */
 export const DEFAULT_INGEST_TURNS = 10;
 
 const memoryNamePattern = new RegExp(MEMORY_NAME_PATTERN);
@@ -74,19 +74,44 @@ export function configuredMemoryScope(
   return validateMemoryScope(namespace, profile, "Memory environment");
 }
 
-function piAgentDirectory(configured: string | undefined, homeDirectory: string): string {
-  if (configured === undefined || configured === "") return join(homeDirectory, ".pi", "agent");
-  if (configured === "~") return homeDirectory;
-  return configured.startsWith("~/")
-    ? join(homeDirectory, configured.slice(2))
-    : resolve(configured);
+/** A harness that loads the memory extension and keeps its settings in `agntn/memory.json`. */
+export type ExtensionHarness = "pi" | "omp";
+
+/** The environment and home directory a harness's agent folder comes from. */
+export interface HarnessEnvironment {
+  readonly env?: Readonly<NodeJS.ProcessEnv>;
+  readonly homeDirectory?: string;
+}
+
+/** How errors name each harness. */
+const HARNESS_NAMES = { pi: "Pi", omp: "OMP" } as const;
+
+/**
+ * Expand a `~` at the start of a configured folder.
+ *
+ * @param path - The folder as configured.
+ * @param homeDirectory - What `~` stands for.
+ * @returns {string} An absolute path.
+ */
+function expandHome(path: string, homeDirectory: string): string {
+  if (path === "~") return homeDirectory;
+  return path.startsWith("~/") ? join(homeDirectory, path.slice(2)) : resolve(path);
 }
 
 function caughtMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function readPiScope(configPath: string): unknown {
+/**
+ * Read a harness's settings file.
+ *
+ * @param harness - Whose file it is, named in the error.
+ * @param configPath - The file.
+ * @returns {unknown} Its JSON, `undefined` when it's missing.
+ * @throws {Error} When the file exists but can't be read or parsed.
+ */
+function readHarnessScope(harness: ExtensionHarness, configPath: string): unknown {
+  const name = HARNESS_NAMES[harness];
   let source: string;
   try {
     source = readFileSync(configPath, "utf8");
@@ -94,17 +119,19 @@ function readPiScope(configPath: string): unknown {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
       return undefined;
     }
-    throw new Error(`Cannot read Pi memory scope from ${configPath}: ${caughtMessage(error)}`, {
-      cause: error,
-    });
+    throw new Error(
+      `Cannot read ${name} memory scope from ${configPath}: ${caughtMessage(error)}`,
+      { cause: error },
+    );
   }
 
   try {
     return JSON.parse(source);
   } catch (error) {
-    throw new Error(`Cannot parse Pi memory scope from ${configPath}: ${caughtMessage(error)}`, {
-      cause: error,
-    });
+    throw new Error(
+      `Cannot parse ${name} memory scope from ${configPath}: ${caughtMessage(error)}`,
+      { cause: error },
+    );
   }
 }
 
@@ -112,68 +139,78 @@ function trimmedString(value: unknown): string | undefined {
   return typeof value === "string" ? value.trim() : undefined;
 }
 
-function parsePiScope(value: unknown, configPath: string): ProfileParams | undefined {
+function parseHarnessScope(
+  harness: ExtensionHarness,
+  config: Readonly<{ configPath: string; value: unknown }>,
+): ProfileParams | undefined {
+  const { configPath, value } = config;
+  const source = `${HARNESS_NAMES[harness]} memory scope at ${configPath}`;
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`Pi memory scope at ${configPath} must be a JSON object`);
+    throw new Error(`${source} must be a JSON object`);
   }
   const record = value as Record<string, unknown>;
   if (record.namespace === undefined && record.profile === undefined) return undefined;
   return validateMemoryScope(
     trimmedString(record.namespace),
     trimmedString(record.profile),
-    `Pi memory scope at ${configPath}`,
+    source,
   );
 }
 
 /**
- * Resolve Pi's operational scope from environment first, then its agent-local
- * `agntn/memory.json`. Pi does not load `.env` files, so the extension owns this
+ * Resolve a harness's operational scope from the environment first, then its agent-local
+ * `agntn/memory.json`. Pi and OMP don't load `.env` files, so the extension owns this
  * narrow non-secret configuration path.
  *
- * @param env - Pi process environment and optional scope override.
- * @param homeDirectory - Home directory used to expand the Pi agent path.
- * @returns {ProfileParams | undefined} The default scope, or `undefined` when Pi is unbound.
+ * @param harness - Whose settings to read.
+ * @param environment - Its environment and home directory.
+ * @returns {ProfileParams | undefined} The default scope, or `undefined` when unbound.
  */
-export function configuredPiMemoryScope(
-  env: Readonly<NodeJS.ProcessEnv> = process.env,
-  homeDirectory: string = homedir(),
+export function configuredHarnessScope(
+  harness: ExtensionHarness,
+  environment: HarnessEnvironment = {},
 ): ProfileParams | undefined {
-  const environmentScope = configuredMemoryScope(env);
+  const environmentScope = configuredMemoryScope(environment.env);
   if (environmentScope) return environmentScope;
 
-  const { configPath, value } = readPiConfig(env, homeDirectory);
-  return value === undefined ? undefined : parsePiScope(value, configPath);
+  const config = readHarnessConfig(harness, environment);
+  return config.value === undefined ? undefined : parseHarnessScope(harness, config);
 }
 
 /**
- * Where Pi keeps its memory scope file.
+ * Where a harness keeps its memory settings; `PI_CODING_AGENT_DIR` moves both agent folders.
  *
- * @param env - Pi process environment.
- * @param homeDirectory - Home directory used to expand the Pi agent path.
+ * @param harness - Whose file it is.
+ * @param environment - Its environment and home directory.
  * @returns {string} Path of `agntn/memory.json`.
  */
-export function piScopePath(
-  env: Readonly<NodeJS.ProcessEnv> = process.env,
-  homeDirectory: string = homedir(),
+export function harnessConfigPath(
+  harness: ExtensionHarness,
+  environment: HarnessEnvironment = {},
 ): string {
-  const agentDir = piAgentDirectory(env.PI_CODING_AGENT_DIR?.trim(), homeDirectory);
-  return join(agentDir, PI_MEMORY_CONFIG_PATH);
+  const { env = process.env, homeDirectory = homedir() } = environment;
+  const configured = env.PI_CODING_AGENT_DIR?.trim();
+  const agentDir =
+    configured === undefined || configured === ""
+      ? join(homeDirectory, harness === "pi" ? ".pi" : env.PI_CONFIG_DIR || ".omp", "agent")
+      : expandHome(configured, homeDirectory);
+  return join(agentDir, MEMORY_CONFIG_PATH);
 }
 
 /**
- * Read Pi's memory settings from `agntn/memory.json`.
+ * Read a harness's memory settings from `agntn/memory.json`.
  *
- * @param env - Pi process environment.
- * @param homeDirectory - Home directory used to expand the Pi agent path.
+ * @param harness - Whose file it is.
+ * @param environment - Its environment and home directory.
  * @returns {{ configPath: string; value: unknown }} The file and its JSON, `undefined` when it's missing.
  * @throws {Error} When the file exists but can't be read or parsed.
  */
-function readPiConfig(
-  env: Readonly<NodeJS.ProcessEnv>,
-  homeDirectory: string,
+function readHarnessConfig(
+  harness: ExtensionHarness,
+  environment: HarnessEnvironment,
 ): { configPath: string; value: unknown } {
-  const configPath = piScopePath(env, homeDirectory);
-  return { configPath, value: readPiScope(configPath) };
+  const configPath = harnessConfigPath(harness, environment);
+  return { configPath, value: readHarnessScope(harness, configPath) };
 }
 
 /**
@@ -193,21 +230,21 @@ export function parseIngestTurns(value: unknown, source: string): number | undef
 }
 
 /**
- * Pi's ingest interval: the environment, then `ingestTurns` in its scope file, then the default.
+ * The ingest interval: the environment, then `ingestTurns` in the harness's file, then the default.
  *
- * @param env - Pi process environment.
- * @param homeDirectory - Home directory used to expand the Pi agent path.
+ * @param harness - Whose settings to read.
+ * @param environment - Its environment and home directory.
  * @returns {number | undefined} Turns between ingests, or nothing when it's off.
  * @throws {Error} When the configured value isn't a whole number.
  */
-export function configuredPiIngestTurns(
-  env: Readonly<NodeJS.ProcessEnv> = process.env,
-  homeDirectory: string = homedir(),
+export function configuredIngestTurns(
+  harness: ExtensionHarness,
+  environment: HarnessEnvironment = {},
 ): number | undefined {
-  const configured = env[MEMORY_INGEST_TURNS_ENV]?.trim();
+  const configured = (environment.env ?? process.env)[MEMORY_INGEST_TURNS_ENV]?.trim();
   if (configured) return parseIngestTurns(configured, MEMORY_INGEST_TURNS_ENV);
 
-  const { configPath, value } = readPiConfig(env, homeDirectory);
+  const { configPath, value } = readHarnessConfig(harness, environment);
   if (typeof value !== "object" || value === null || !("ingestTurns" in value)) {
     return DEFAULT_INGEST_TURNS;
   }
@@ -477,7 +514,7 @@ export function configuredPiAgentNamespaceTemplate(
 ): string {
   const configured = env[MEMORY_AGENT_NAMESPACE_ENV]?.trim();
   if (configured) return parseAgentNamespaceTemplate(configured, MEMORY_AGENT_NAMESPACE_ENV);
-  const { configPath, value } = readPiConfig(env, homeDirectory);
+  const { configPath, value } = readHarnessConfig("pi", { env, homeDirectory });
   if (typeof value !== "object" || value === null || !("agentNamespace" in value)) {
     return DEFAULT_AGENT_NAMESPACE_TEMPLATE;
   }
@@ -510,7 +547,7 @@ export function configuredPiOpenBotChannels(
   env: Readonly<NodeJS.ProcessEnv> = process.env,
   homeDirectory: string = homedir(),
 ): ReadonlyMap<string, ProfileParams | null> {
-  const { configPath, value } = readPiConfig(env, homeDirectory);
+  const { configPath, value } = readHarnessConfig("pi", { env, homeDirectory });
   if (typeof value !== "object" || value === null || !("openbotChannels" in value)) {
     return new Map();
   }
@@ -567,18 +604,18 @@ function parseProjectTarget(value: unknown, source: string): ProjectTarget {
 }
 
 /**
- * Where each remote's project goes instead: `projects` in Pi's file.
+ * Where each remote's project goes instead: `projects` in the harness's file.
  *
- * @param env - Pi process environment.
- * @param homeDirectory - Home directory used to expand the Pi agent path.
+ * @param harness - Whose settings to read.
+ * @param environment - Its environment and home directory.
  * @returns {ReadonlyMap<string, ProjectTarget | null>} The targets, `null` for no project.
  * @throws {Error} When the map, a key or a target is malformed, or two keys are the same remote.
  */
-export function configuredPiProjects(
-  env: Readonly<NodeJS.ProcessEnv> = process.env,
-  homeDirectory: string = homedir(),
+export function configuredProjects(
+  harness: ExtensionHarness,
+  environment: HarnessEnvironment = {},
 ): ReadonlyMap<string, ProjectTarget | null> {
-  const { configPath, value } = readPiConfig(env, homeDirectory);
+  const { configPath, value } = readHarnessConfig(harness, environment);
   if (typeof value !== "object" || value === null || !("projects" in value)) return new Map();
   const { projects } = value;
   const source = `projects in ${configPath}`;

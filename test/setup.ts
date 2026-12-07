@@ -30,11 +30,10 @@ const hostEnvironment = [
 
 for (const name of hostEnvironment) delete process.env[name];
 
-// The Pi scope falls back to a file under the home directory, which delete
-// cannot neutralize, so point the agent directory somewhere that cannot exist.
+/* Pi's and OMP's scope files live under home, so point both somewhere that can't exist. */
 process.env.PI_CODING_AGENT_DIR = "/nonexistent/agntn-memory-tests";
 
-/** Pi ingests by default; a test that needs it sets its own count. */
+/** Pi and OMP ingest by default; a test that needs it sets its own count. */
 process.env.AGNTN_MEMORY_INGEST_TURNS = "0";
 
 // Without an env token the memory tools ask the cf CLI for its OAuth session,
