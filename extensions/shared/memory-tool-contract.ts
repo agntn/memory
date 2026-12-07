@@ -186,6 +186,10 @@ export const memoryToolMeta = {
   },
 } as const;
 
+/** Closes a remember or supersede result that stored its memory with no session. */
+export const SESSIONLESS_WRITE_NOTE =
+  "Stored with no session, so memory_session_delete can't remove it with the rest of its conversation.";
+
 /** Progress text for calls that can stay pending long enough to need it. */
 export const memoryToolProgress = {
   memory_supersede: "Replacing memory",

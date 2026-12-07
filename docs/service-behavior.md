@@ -23,7 +23,7 @@ What a run against the live Cloudflare Agent Memory API did. Keep the date where
 ## Sessions
 
 - Deleting a session that holds nothing still succeeds.
-- `remember` without a `sessionId` stores `sessionId: null`. Pi, OMP and the MCP server under Claude Code or Grok stamp the harness session on a write that names none, so through the tools that case needs a host without one.
+- `remember` without a `sessionId` stores `sessionId: null`. Pi, OMP and the MCP server under Claude Code, Grok, Codex or opencode stamp the harness session on a write that names none, so through the tools that case needs a host without one, like Claude Code over HTTP.
 - `ingest` without a `sessionId`, or with `null`, files the extracted memories under a session the service derives from the message content, `hash-` and then the id, the same for the same messages in every profile, while the call itself returns nothing.
 
 ## Supersession

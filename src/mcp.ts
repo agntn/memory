@@ -1,13 +1,15 @@
 import { createMcpServer as createToolServer } from "@agntn/tools/mcp";
 import type { Server } from "@modelcontextprotocol/server";
 import { hostMemoryFields } from "../extensions/shared/memory-fields.ts";
-import { projectRepository } from "../extensions/shared/memory-project-scope.ts";
+import { projectDirectory, projectRepository } from "../extensions/shared/memory-project-scope.ts";
 import { createMemoryTools } from "../extensions/shared/memory-tool-definitions.ts";
 import {
   claudeCodeMemorySessionId,
   configuredMemoryScope,
   detectedMemoryHarness,
   grokMemorySessionId,
+  mcpClientSession,
+  memorySessionId,
 } from "../extensions/shared/memory-scope.ts";
 import { version } from "./version.ts";
 
@@ -18,7 +20,21 @@ export interface McpServerOptions {
 }
 
 /**
- * The MCP server over the memory tools, scoped and stamped by env, tagging writes with the host session.
+ * Session key from the call's `_meta`, keyed on the git root, or `/` on a shared host.
+ *
+ * @param host - The call's `McpHost`.
+ * @param cwd - Directory the server runs in, if it has one.
+ * @returns {string | undefined} Nothing for a client that sends no session.
+ */
+function clientSessionId(host: unknown, cwd: string | undefined): string | undefined {
+  const session = mcpClientSession(host);
+  if (session === undefined) return undefined;
+  const project = cwd === undefined ? "/" : projectDirectory(cwd);
+  return memorySessionId(session.harness, project, session.conversationId);
+}
+
+/**
+ * The MCP server over the memory tools, scoped by env, tagging writes with the client's session.
  * Minus `output`: Claude Code and Codex would show `structuredContent` instead of the text.
  *
  * @param options - The working directory of the harness that started the server, if it has one.
@@ -33,7 +49,9 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
       scope: configuredMemoryScope(),
       fields: hostMemoryFields(detectedMemoryHarness()),
       ...(cwd === undefined ? {} : { repository: () => projectRepository(cwd) }),
-      writeSession: () => claudeCodeMemorySessionId() ?? grokMemorySessionId(),
+      harness: (host) => mcpClientSession(host)?.harness,
+      writeSession: (host) =>
+        claudeCodeMemorySessionId() ?? grokMemorySessionId() ?? clientSessionId(host, cwd),
     }).map(({ output: _output, ...tool }) => tool),
   );
 }

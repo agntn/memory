@@ -336,6 +336,50 @@ export function grokMemorySessionId(
 }
 
 /**
+ * One trimmed string from a nested `_meta` path, or nothing.
+ *
+ * @param meta - The call's `_meta`, as the client sent it.
+ * @param path - Keys down to the string.
+ * @returns {string | undefined} The value, or nothing when the path or string is missing.
+ */
+function metaString(meta: unknown, path: readonly string[]): string | undefined {
+  let value: unknown = meta;
+  for (const key of path) {
+    if (typeof value !== "object" || value === null || !Object.hasOwn(value, key)) return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+/** Where each MCP client puts its conversation id in a call's `_meta`. */
+const mcpClientSessionPaths = [
+  ["opencode", ["ai.opencode/sessionID"]],
+  ["codex", ["x-codex-turn-metadata", "thread_id"]],
+] as const;
+
+/** The harness behind an MCP call and its conversation id. */
+export interface McpClientSession {
+  readonly harness: string;
+  readonly conversationId: string;
+}
+
+/**
+ * The harness and conversation id an MCP call's `_meta` names, env or not.
+ *
+ * @param host - The call's host, an `McpHost` over MCP.
+ * @returns {McpClientSession | undefined} Nothing for a client that sends no session.
+ */
+export function mcpClientSession(host: unknown): McpClientSession | undefined {
+  const meta: unknown =
+    typeof host === "object" && host !== null ? Reflect.get(host, "meta") : undefined;
+  for (const [harness, path] of mcpClientSessionPaths) {
+    const conversationId = metaString(meta, path);
+    if (conversationId !== undefined) return { harness, conversationId };
+  }
+  return undefined;
+}
+
+/**
  * Derive opencode's session key from the variable its shell tool sets; MCP children never get it.
  *
  * @param env - Environment of a command run by opencode's shell tool.
