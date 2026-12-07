@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { ProfileParams } from "./memory-tools.types.ts";
-import { memoryName, type ProjectTarget } from "./memory-project-scope.ts";
+import { memoryName, projectDirectory, type ProjectTarget } from "./memory-project-scope.ts";
 import {
   MAX_TOOL_NAMESPACE_CHARACTERS,
   MAX_TOOL_PROFILE_CHARACTERS,
@@ -385,20 +385,23 @@ export function shellMemoryHarness(
 
 /**
  * Session key for a command run from an agent's shell, Claude first, as {@link shellMemoryHarness} picks.
+ * Shells without a project variable key on the git root, not the cwd.
  *
  * @param env - Environment of the command.
- * @param cwd - Working directory used as the project component.
+ * @param cwd - Working directory, resolved to its git root.
  * @returns {string | undefined} The derived key, or `undefined` outside an agent shell.
  */
 export function shellMemorySessionId(
   env: Readonly<NodeJS.ProcessEnv> = process.env,
   cwd: string = process.cwd(),
 ): string | undefined {
+  const claude = claudeCodeMemorySessionId(env);
+  if (claude !== undefined || shellMemoryHarness(env) === undefined) return claude;
+  const project = projectDirectory(cwd);
   return (
-    claudeCodeMemorySessionId(env) ??
-    grokMemorySessionId(env, cwd) ??
-    opencodeMemorySessionId(env, cwd) ??
-    codexMemorySessionId(env, cwd)
+    grokMemorySessionId(env, project) ??
+    opencodeMemorySessionId(env, project) ??
+    codexMemorySessionId(env, project)
   );
 }
 
