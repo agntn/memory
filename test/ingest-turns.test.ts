@@ -24,6 +24,7 @@ import { openBotDatabasePath, openBotSegments } from "../extensions/shared/memor
 import { createIngestRouter } from "../extensions/shared/memory-ingest-routes.ts";
 import { remoteMemoryScope, remoteRepository } from "../extensions/shared/memory-project-scope.ts";
 import { memoryToolExecutors } from "../extensions/shared/memory-tools.ts";
+import { hostSessionId } from "../extensions/shared/memory-tool-definitions.ts";
 
 vi.mock("@earendil-works/pi-tui", () => ({ Text: class Text {} }));
 
@@ -1802,9 +1803,10 @@ function loadOmp(): Map<string, Handler> {
 
 /* An OMP event context, the main session's unless the subagent flag says otherwise. */
 function ompContext(options: Readonly<{ subagent?: boolean; idle?: boolean }> = {}) {
+  const sessionId = options.subagent === true ? "omp-subagent-456" : "omp-session-123";
   return {
     cwd: "/workspace/movie-enigma",
-    sessionManager: { getSessionId: () => "omp-session-123", getSessionFile: () => undefined },
+    sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined },
     ui: { notify },
     getSystemPrompt: () => ["You are OMP."],
     agent: { kind: options.subagent === true ? "sub" : "main" },
@@ -1874,14 +1876,19 @@ describe("OMP turn ingest", () => {
     const messageEnd = handlers.get("message_end")!;
     const subagent = ompContext({ subagent: true });
 
+    await messageEnd({ message: { role: "user", content: "Fix the parser." } }, ompContext());
     await messageEnd({ message: { role: "user", content: "Scout the parser." } }, subagent);
     await handlers.get("turn_end")!({}, subagent);
-    await messageEnd({ message: { role: "user", content: "Fix the parser." } }, ompContext());
+    await handlers.get("session_shutdown")!({}, subagent);
+    expect(ingest).not.toHaveBeenCalled();
     await handlers.get("session_shutdown")!({}, ompContext());
 
     expect(
-      scoped(ingest).flatMap(([params]) => params.messages.map(({ content }) => content)),
-    ).toEqual(["Fix the parser."]);
+      scoped(ingest).map(([params]) => [
+        params.sessionId,
+        params.messages.map(({ content }) => content),
+      ]),
+    ).toEqual([[hostSessionId("omp", ompContext()), ["Fix the parser."]]]);
   });
 
   it("ingests the command typed into an idle session, not what OMP made of it", async () => {

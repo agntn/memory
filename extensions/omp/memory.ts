@@ -158,9 +158,11 @@ function ingestEveryTurns(omp: ExtensionAPI, hooks: IngestHooks): void {
     if (message !== undefined) await hooks.message(message, routeHost(ctx));
   });
   omp.on("turn_end", (_event, ctx) => {
-    hooks.turn(turnContext(ctx));
+    if (!isSubagent(ctx)) hooks.turn(turnContext(ctx));
   });
-  omp.on("session_shutdown", (_event, ctx) => hooks.shutdown(turnContext(ctx)));
+  omp.on("session_shutdown", async (_event, ctx) => {
+    if (!isSubagent(ctx)) await hooks.shutdown(turnContext(ctx));
+  });
 }
 
 export default function memoryExtension(omp: ExtensionAPI) {
