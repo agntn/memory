@@ -210,16 +210,18 @@ function endsStamped(content: string, fields: MemoryFields): boolean {
 }
 
 /**
- * Append the fields after a blank line, unless they already end the content or precede its copy line.
+ * Stamp the fields after a blank line and before any copy line, unless they're already there.
  *
  * @param content - Memory content the caller sent.
  * @param fields - The host's fields, then the caller's.
- * @returns {string} The content the service gets.
+ * @returns {string} The content the service gets, still ending with its copy line.
  * @throws {ToolInputError} When the fields would push the content past the service's byte cap.
  */
 export function stampMemoryContent(content: string, fields: MemoryFields): string {
   const block = memoryFieldBlock(fields);
-  if (endsStamped(content.replace(copySourceSuffix, ""), fields)) return content;
+  const line = copySourceSuffix.exec(content)?.[0] ?? "";
+  const body = content.slice(0, content.length - line.length);
+  if (endsStamped(body, fields)) return content;
   const encoder = new TextEncoder();
   const bytes = encoder.encode(content + block).length;
   if (bytes > MAX_TOOL_MEMORY_CONTENT_CHARACTERS) {
@@ -227,5 +229,18 @@ export function stampMemoryContent(content: string, fields: MemoryFields): strin
       `Memory fields add ${encoder.encode(block).length} bytes, taking the content to ${bytes} of ${MAX_TOOL_MEMORY_CONTENT_CHARACTERS} UTF-8 bytes; shorten the content`,
     ]);
   }
-  return content + block;
+  return body + block + line;
+}
+
+/**
+ * Whether stored content ends with a copy line, or with that line and a field block after it.
+ *
+ * @param stored - Content the service holds.
+ * @param line - The Copied from memory line, with its blank line.
+ * @returns {boolean} True when the line closes the content, field lines aside.
+ */
+export function endsWithCopyLine(stored: string, line: string): boolean {
+  if (stored.endsWith(line)) return true;
+  const start = stored.lastIndexOf(`${line}\n`);
+  return start !== -1 && stampedBlockPattern.test(stored.slice(start + line.length + 1));
 }

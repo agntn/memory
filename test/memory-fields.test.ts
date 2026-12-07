@@ -184,6 +184,60 @@ describe("memory fields", () => {
     ).rejects.toThrow("did not match the stored id and content");
   });
 
+  it("stamps the fields before a Copied from memory line written by hand", async () => {
+    const { run, stored } = boundTools({ harness: "pi" });
+    const line = `\n\nCopied from memory "${oldId}" in support/user-42.`;
+
+    await run("memory_remember", {
+      namespace: "support",
+      profile: "shared",
+      content: `Old note.${line}`,
+    });
+
+    expect(stored.at(-1)?.content).toBe(`Old note.\n\nharness: pi${line}`);
+  });
+
+  it.each([
+    ["before its Copied from memory line", (line: string) => `Old note.\n\nharness: pi${line}`],
+    ["after its Copied from memory line", (line: string) => `Old note.${line}\n\nharness: pi`],
+  ])("finds a copy with the fields %s when superseding", async (_label, content) => {
+    const { run, stored } = boundTools({ harness: "pi" });
+    const copyId = "01M7CCCCCCCCCCCCCCCCCCCCCC";
+    stored.push({
+      id: copyId,
+      content: content(`\n\nCopied from memory "${oldId}" in support/user-42.`),
+    });
+
+    const replaced = await run("memory_supersede", {
+      oldMemoryId: oldId,
+      content: "New note.",
+      copies: [{ namespace: "support", profile: "shared" }],
+      query: "note",
+      timeoutSeconds: 1,
+    });
+
+    expect(replaced.text).toContain(copyId);
+  });
+
+  it("doesn't take a copy whose Copied from memory line is followed by more than field lines", async () => {
+    const { run, stored } = boundTools({ harness: "pi" });
+    const line = `\n\nCopied from memory "${oldId}" in support/user-42.`;
+    stored.push({
+      id: "01M7CCCCCCCCCCCCCCCCCCCCCC",
+      content: `Old note.${line}\n\nSomething else.`,
+    });
+
+    await expect(
+      run("memory_supersede", {
+        oldMemoryId: oldId,
+        content: "New note.",
+        copies: [{ namespace: "support", profile: "shared" }],
+        query: "note",
+        timeoutSeconds: 1,
+      }),
+    ).rejects.toThrow("old copies weren't found");
+  });
+
   it("leaves content that already ends with the fields alone instead of stamping it twice", async () => {
     const { run, stored } = boundTools({ author: "Aei" });
 
