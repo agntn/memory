@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { ProfileParams } from "./memory-tools.types.ts";
-import { memoryName, type ProjectTarget } from "./memory-project-scope.ts";
+import { memoryName, projectDirectory, type ProjectTarget } from "./memory-project-scope.ts";
 import {
   MAX_TOOL_NAMESPACE_CHARACTERS,
   MAX_TOOL_PROFILE_CHARACTERS,
@@ -318,22 +318,21 @@ export function detectedMemoryHarness(
 
 /**
  * Derive Grok CLI's stable session key from the environment injected into MCP children.
- * Grok injects only GROK_SESSION_ID and starts the child in the project root, so the child's
- * own working directory stands in for a directory variable. Both harnesses leak their session
- * variable into shell subprocesses, so a nested launch can carry both markers at once and the
- * caller decides which harness wins.
+ * Grok injects only GROK_SESSION_ID, so the git root of the child's directory stands in for one.
+ * Both harnesses leak their session variable into shell subprocesses, so a nested launch can
+ * carry both markers at once and the caller decides which harness wins.
  *
  * @param env - Child-process environment supplied by Grok CLI.
- * @param cwd - Child working directory used as the project component.
+ * @param cwd - Project directory, by default the git root of the child's.
  * @returns {string | undefined} The derived key, or `undefined` outside a Grok CLI session.
  */
 export function grokMemorySessionId(
   env: Readonly<NodeJS.ProcessEnv> = process.env,
-  cwd: string = process.cwd(),
+  cwd?: string,
 ): string | undefined {
   const conversationId = env.GROK_SESSION_ID?.trim();
   if (!conversationId) return undefined;
-  return memorySessionId("grok", cwd, conversationId);
+  return memorySessionId("grok", cwd ?? projectDirectory(process.cwd()), conversationId);
 }
 
 /**
@@ -385,20 +384,23 @@ export function shellMemoryHarness(
 
 /**
  * Session key for a command run from an agent's shell, Claude first, as {@link shellMemoryHarness} picks.
+ * Shells without a project variable key on the git root, not the cwd.
  *
  * @param env - Environment of the command.
- * @param cwd - Working directory used as the project component.
+ * @param cwd - Working directory, resolved to its git root.
  * @returns {string | undefined} The derived key, or `undefined` outside an agent shell.
  */
 export function shellMemorySessionId(
   env: Readonly<NodeJS.ProcessEnv> = process.env,
   cwd: string = process.cwd(),
 ): string | undefined {
+  const claude = claudeCodeMemorySessionId(env);
+  if (claude !== undefined || shellMemoryHarness(env) === undefined) return claude;
+  const project = projectDirectory(cwd);
   return (
-    claudeCodeMemorySessionId(env) ??
-    grokMemorySessionId(env, cwd) ??
-    opencodeMemorySessionId(env, cwd) ??
-    codexMemorySessionId(env, cwd)
+    grokMemorySessionId(env, project) ??
+    opencodeMemorySessionId(env, project) ??
+    codexMemorySessionId(env, project)
   );
 }
 

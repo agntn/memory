@@ -94,6 +94,25 @@ function remoteUrl(cwd: string, remote: string): string | undefined {
   }
 }
 
+/**
+ * Git root of a directory, or the directory itself outside git.
+ *
+ * @param cwd - Directory inside the project.
+ * @returns {string} The root, else `cwd`.
+ */
+export function projectDirectory(cwd: string): string {
+  try {
+    const root = execFileSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5000,
+    }).replace(/\r?\n$/u, "");
+    return root || cwd;
+  } catch {
+    return cwd;
+  }
+}
+
 /** Where a remote's project goes instead. No profile means `*`: keep the repo's. */
 export interface ProjectTarget {
   readonly namespace: string;

@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   memorySessionId,
@@ -34,6 +38,37 @@ describe("memory CLI under an agent shell", () => {
   ])("reads %j as the %s harness", (env, harness, prefix) => {
     expect(shellMemoryHarness(env)).toBe(harness);
     expect(shellMemorySessionId(env, "/work")?.split("-")[0]).toBe(prefix);
+  });
+
+  it.each([
+    ["grok", { GROK_SESSION_ID: "g-1" }],
+    ["opencode", { OPENCODE_SESSION_ID: "ses_1" }],
+    ["codex", { CODEX_THREAD_ID: "t-1" }],
+  ] as const)("keeps one %s session across the directories of a repository", (harness, env) => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "agntn-memory-shell-")));
+    const root = join(parent, "repo ");
+    try {
+      execFileSync("git", ["init", "-q", root]);
+      const nested = join(root, "src", "deep");
+      mkdirSync(nested, { recursive: true });
+      const id = Object.values(env)[0] ?? "";
+
+      expect(shellMemorySessionId(env, nested)).toBe(memorySessionId(harness, root, id));
+      expect(shellMemorySessionId(env, root)).toBe(memorySessionId(harness, root, id));
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to the working directory outside a repository", () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "agntn-memory-shell-")));
+    try {
+      expect(shellMemorySessionId({ CODEX_THREAD_ID: "t-1" }, directory)).toBe(
+        memorySessionId("codex", directory, "t-1"),
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("stamps the opencode session and harness on a write from its shell", async () => {
