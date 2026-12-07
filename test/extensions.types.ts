@@ -4,9 +4,21 @@ export const painted = {
   bold: (text: string) => `<b>${text}`,
 };
 
-/** What a renderer returns: the mocked Text component keeps its string. */
+/** What a renderer returns: Pi's mocked `Text` keeps its string, OMP gets plain rows. */
 export interface RenderedText {
-  text: string;
+  text?: string;
+  render?(width: number): string[];
+}
+
+/**
+ * Reads a rendered component the way a wide terminal shows it.
+ *
+ * @param rendered - What a renderer returned.
+ * @param width - Cells the host gives it.
+ * @returns {string} The rows joined by line breaks.
+ */
+export function drawnText(rendered: RenderedText, width = 1000): string {
+  return rendered.text ?? rendered.render!(width).join("\n");
 }
 
 export interface RegisteredTool {

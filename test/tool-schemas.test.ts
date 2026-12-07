@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { ExtensionAPI as OmpExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import ompMemoryExtension from "../extensions/omp/memory.ts";
 import * as sharedSchemas from "../extensions/shared/memory-tool-schemas.ts";
 import {
@@ -17,8 +17,6 @@ import {
 import { cloudflareMemoryLimits } from "../src/index.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { version } from "../src/version.ts";
-
-vi.mock("@oh-my-pi/pi-tui", () => ({ Text: class Text {} }));
 
 /** OMP's host `Type.Unsafe` emits the JSON Schema it gets; standalone omptype shares one object. */
 const ompTypebox = { Type: { Unsafe: (schema: unknown) => schema } };
