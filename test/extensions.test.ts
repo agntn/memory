@@ -8,24 +8,11 @@ import type { ExtensionAPI as PiExtensionAPI } from "@earendil-works/pi-coding-a
 import type { AgentToolResult, ExtensionAPI as OmpExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import piMemoryExtension from "../extensions/pi/memory.ts";
 import ompMemoryExtension from "../extensions/omp/memory.ts";
-import { painted, type RegisteredTool } from "./extensions.types.ts";
+import { drawnText, painted, type RegisteredTool } from "./extensions.types.ts";
 import { memoryToolExecutors, memoryToolProgress } from "../extensions/shared/memory-tools.ts";
 
-/**
- * Keep the rendered string so a test can read what the harness would print.
- *
- * Each factory declares its own class because `vi.mock` is hoisted above every
- * declaration in this file.
- */
+/** Keep the rendered string so a test can read what Pi would print. */
 vi.mock("@earendil-works/pi-tui", () => ({
-  Text: class Text {
-    text: string;
-    constructor(text: string) {
-      this.text = text;
-    }
-  },
-}));
-vi.mock("@oh-my-pi/pi-tui", () => ({
   Text: class Text {
     text: string;
     constructor(text: string) {
@@ -719,10 +706,12 @@ describe("memory tool renderers", () => {
   it("renders an OMP call line with OMP's argument order", () => {
     const recall = tool(ompTools(), "memory_recall");
 
-    const { text } = recall.renderCall!(
-      { namespace: "default", profile: "oritwoen", query: "what do I know" },
-      { isPartial: true, expanded: false, spinnerFrame: 3 },
-      painted,
+    const text = drawnText(
+      recall.renderCall!(
+        { namespace: "default", profile: "oritwoen", query: "what do I know" },
+        { isPartial: true, expanded: false, spinnerFrame: 3 },
+        painted,
+      ),
     );
 
     expect(text).toBe(
@@ -735,7 +724,7 @@ describe("memory tool renderers", () => {
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
 
     for (const tools of [piTools(), ompTools()]) {
-      const { text } = tool(tools, "memory_recall").renderCall!({ query: "bound" }, {}, {});
+      const text = drawnText(tool(tools, "memory_recall").renderCall!({ query: "bound" }, {}, {}));
       expect(text).toContain("default/oritwoen");
     }
   });
@@ -745,10 +734,12 @@ describe("memory tool renderers", () => {
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
 
     for (const tools of [piTools(), ompTools()]) {
-      const { text } = tool(tools, "memory_recall").renderCall!(
-        { namespace: "research", profile: "project", query: "elsewhere" },
-        {},
-        {},
+      const text = drawnText(
+        tool(tools, "memory_recall").renderCall!(
+          { namespace: "research", profile: "project", query: "elsewhere" },
+          {},
+          {},
+        ),
       );
       expect(text).toContain("research/project");
       expect(text).not.toContain("oritwoen");
@@ -761,7 +752,7 @@ describe("memory tool renderers", () => {
 
     for (const tools of [piTools(), ompTools()]) {
       const create = tool(tools, "memory_namespace_create");
-      const { text } = create.renderCall!({ namespace: "scratch" }, {}, {});
+      const text = drawnText(create.renderCall!({ namespace: "scratch" }, {}, {}));
       expect(text).toContain("scratch");
       expect(text).not.toContain("oritwoen");
     }
@@ -784,10 +775,12 @@ describe("memory tool renderers", () => {
   it("reads an OMP failure from the result object, which is where OMP puts it", () => {
     const get = tool(ompTools(), "memory_get");
 
-    const { text } = get.renderResult!(
-      { content: [{ type: "text", text: "404: no such memory" }], details: {}, isError: true },
-      { expanded: false, isPartial: false },
-      painted,
+    const text = drawnText(
+      get.renderResult!(
+        { content: [{ type: "text", text: "404: no such memory" }], details: {}, isError: true },
+        { expanded: false, isPartial: false },
+        painted,
+      ),
     );
 
     expect(text).toBe("<error>✗ <dim>404: no such memory <accent>(failed)");
@@ -801,7 +794,7 @@ describe("memory tool renderers", () => {
     };
 
     for (const tools of [piTools(), ompTools()]) {
-      const { text } = tool(tools, "memory_remember").renderResult!(result, {}, painted, {});
+      const text = drawnText(tool(tools, "memory_remember").renderResult!(result, {}, painted, {}));
       expect(text).toContain("01M0");
       expect(text).not.toContain("Remember");
     }
@@ -815,7 +808,7 @@ describe("memory tool renderers", () => {
       tool(ompTools(), "memory_remember").renderCall!({ content: "keep this" }, {}, painted),
     ];
 
-    for (const { text } of calls) expect(text).toContain("🧠");
+    for (const call of calls) expect(drawnText(call)).toContain("🧠");
   });
 
   it("strips terminal control sequences out of arguments in both harnesses", () => {
@@ -825,11 +818,66 @@ describe("memory tool renderers", () => {
     const pi = tool(piTools(), "memory_recall").renderCall!({ query }, painted, {});
     const omp = tool(ompTools(), "memory_recall").renderCall!({ query }, {}, painted);
 
-    for (const { text } of [pi, omp]) {
+    for (const text of [pi, omp].map((rendered) => drawnText(rendered))) {
       expect(text).toContain("wiped query");
       expect(text).not.toContain(String.fromCodePoint(27));
       expect(text).not.toContain(String.fromCodePoint(0));
     }
+  });
+});
+
+describe("OMP rows", () => {
+  it("loads without Text, which OMP 19.2 stopped exporting", async () => {
+    vi.resetModules();
+    vi.doMock("@oh-my-pi/pi-tui", () => {
+      throw new Error("OMP 19.2 has no Text");
+    });
+    vi.doMock("@oh-my-pi/pi-coding-agent", () => {
+      throw new Error("OMP 19.2 has no Text");
+    });
+    try {
+      const fresh = await import("../extensions/omp/memory.ts");
+      const names: string[] = [];
+      fresh.default({
+        typebox: ompTypebox,
+        setLabel() {},
+        registerTool: (registered: RegisteredTool) => names.push(registered.name),
+      } as unknown as OmpExtensionAPI);
+      expect(names).toEqual(expectedNames);
+    } finally {
+      vi.doUnmock("@oh-my-pi/pi-tui");
+      vi.doUnmock("@oh-my-pi/pi-coding-agent");
+    }
+  });
+
+  it("wraps a long call line instead of letting OMP cut it", () => {
+    const rows = tool(ompTools(), "memory_recall").renderCall!(
+      { namespace: "default", profile: "oritwoen", query: "q".repeat(60) },
+      {},
+      {},
+    ).render!(30);
+
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.join("")).toContain("q".repeat(60));
+    for (const row of rows) expect(row.length).toBeLessThanOrEqual(30);
+  });
+
+  it("wraps an expanded result and keeps each body line on its own rows", () => {
+    const rows = tool(ompTools(), "memory_get").renderResult!(
+      { content: [{ type: "text", text: `${"a".repeat(25)}\nshort` }], details: {} },
+      { expanded: true, isPartial: false },
+      {},
+    ).render!(20);
+
+    expect(rows.slice(1)).toEqual([`  ${"a".repeat(18)}`, `  ${"a".repeat(7)}`, "  short"]);
+    for (const row of rows) expect(row.length).toBeLessThanOrEqual(20);
+  });
+
+  it("draws again only when the width changes", () => {
+    const rendered = tool(ompTools(), "memory_recall").renderCall!({ query: "same" }, {}, {});
+
+    expect(rendered.render!(40)).toBe(rendered.render!(40));
+    expect(rendered.render!(41)).not.toBe(rendered.render!(40));
   });
 });
 

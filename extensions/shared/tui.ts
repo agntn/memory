@@ -153,6 +153,15 @@ const LINE_WIDTH_CAP = 2048;
  * expanded view shows them in full.
  */
 const PREVIEW_LINE_WIDTH = 200;
+/** Two-cell code points, the same table `@agntn/tools` wraps with. */
+const WIDE =
+  /^(?:\p{Extended_Pictographic}|[\u1100-\u115F\u231A\u231B\u2329\u232A\u2630-\u2637\u268A-\u268F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DFF\u4E00-\u9FFF\uA000-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{18DFF}\u{1AFF0}-\u{1B2FF}\u{1D15E}-\u{1D164}\u{1D1BB}-\u{1D1C0}\u{1D300}-\u{1D376}\u{1F000}-\u{1FAFF}\u{20000}-\u{3FFFD}])$/u;
+const ZERO_WIDTH = /^[\p{Mn}\p{Me}]$/u;
+const EMOJI = /^\p{RGI_Emoji}$/v;
+/* oxlint-disable-next-line no-control-regex */
+const SGR = /(\u001B\[[\d;]*m)/;
+const SGR_RESET = "\u001B[0m";
+let graphemes: Intl.Segmenter | undefined;
 
 /*
  * Cut `text` to `end` code units without splitting a surrogate pair.
@@ -169,6 +178,69 @@ function cutAt(text: string, end: number): string {
 /* Cut a line to `max`, leaving the whitespace inside it alone. */
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${cutAt(text, max - 1)}…`;
+}
+
+/**
+ * Counts cells, never fewer than a terminal draws.
+ *
+ * @param grapheme - One grapheme.
+ * @returns {number} Cells it takes.
+ */
+function graphemeCells(grapheme: string): number {
+  if (EMOJI.test(grapheme)) return 2;
+  let size = 0;
+  for (const point of grapheme.normalize("NFC")) {
+    if (WIDE.test(point)) size += 2;
+    else if (!ZERO_WIDTH.test(point)) size += 1;
+  }
+  return Math.max(1, size);
+}
+
+/** Wrapping state: rows so far, cells on the last one, colors to carry over. */
+interface Wrap {
+  readonly rows: string[];
+  used: number;
+  style: string;
+}
+
+/**
+ * Adds one grapheme, opening a row in the carried colors when it doesn't fit.
+ *
+ * @param wrap - State to extend.
+ * @param segment - One grapheme.
+ * @param room - Cells per row.
+ */
+/* oxlint-disable-next-line typescript/prefer-readonly-parameter-types */
+function wrapGrapheme(wrap: Wrap, segment: string, room: number): void {
+  const size = graphemeCells(segment);
+  if (wrap.used > 0 && wrap.used + size > room) {
+    if (wrap.style) wrap.rows[wrap.rows.length - 1] += SGR_RESET;
+    wrap.rows.push(wrap.style);
+    wrap.used = 0;
+  }
+  wrap.rows[wrap.rows.length - 1] += segment;
+  wrap.used += size;
+}
+
+/**
+ * Wraps a line at `room` cells, since OMP 19 silently cuts anything wider.
+ *
+ * @param text - Line whose only escapes are theme colors.
+ * @param room - Cells per row.
+ * @returns {string[]} The rows, at least one.
+ */
+export function wrapCells(text: string, room: number): string[] {
+  const wrap: Wrap = { rows: [""], used: 0, style: "" };
+  graphemes ??= new Intl.Segmenter();
+  for (const [index, part] of text.split(SGR).entries()) {
+    if (index % 2 === 0) {
+      for (const { segment } of graphemes.segment(part)) wrapGrapheme(wrap, segment, room);
+    } else {
+      wrap.rows[wrap.rows.length - 1] += part;
+      wrap.style = part === SGR_RESET || part === "\u001B[m" ? "" : wrap.style + part;
+    }
+  }
+  return wrap.rows;
 }
 
 /**

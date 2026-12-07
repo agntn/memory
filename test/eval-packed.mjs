@@ -18,7 +18,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -179,18 +179,6 @@ try {
     !existsSync(path.join(packageRoot, "src/index.ts")),
     "packed tarball ships src/, so the checkout source loader would mask the distribution path",
   );
-
-  // The OMP extension renders through @oh-my-pi/pi-tui, whose real build imports
-  // Bun modules and cannot load under Node. The unit tests mock it the same way;
-  // a stub inside the unpacked package shadows it for every module loaded from
-  // there while the rest of the tarball resolves exactly as installed.
-  const stubRoot = path.join(packageRoot, "node_modules", "@oh-my-pi", "pi-tui");
-  await mkdir(stubRoot, { recursive: true });
-  await writeFile(
-    path.join(stubRoot, "package.json"),
-    JSON.stringify({ name: "@oh-my-pi/pi-tui", version: "0.0.0", main: "./index.mjs" }),
-  );
-  await writeFile(path.join(stubRoot, "index.mjs"), "export class Text {}\n");
 
   const ompTools = await registerPacked(path.join(packageRoot, "extensions/omp/memory.ts"), {
     typebox: { Type: { Unsafe: (schema) => schema } },

@@ -75,7 +75,6 @@
     "@modelcontextprotocol/client": "catalog:dev",
     "@oh-my-pi/omptype": "catalog:dev",
     "@oh-my-pi/pi-coding-agent": "catalog:dev",
-    "@oh-my-pi/pi-tui": "catalog:dev",
     "@types/node": "catalog:dev",
     "ai": "catalog:dev",
     "obuild": "catalog:dev",
@@ -86,8 +85,7 @@
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=0.84.2 <2",
     "@earendil-works/pi-tui": ">=0.84.2 <2",
-    "@oh-my-pi/pi-coding-agent": ">=18.0.0 <19",
-    "@oh-my-pi/pi-tui": ">=18.0.0 <19",
+    "@oh-my-pi/pi-coding-agent": ">=18.0.0 <20",
     "ai": ">=7.0.0"
   },
   "peerDependenciesMeta": {
@@ -98,9 +96,6 @@
       "optional": true
     },
     "@oh-my-pi/pi-coding-agent": {
-      "optional": true
-    },
-    "@oh-my-pi/pi-tui": {
       "optional": true
     },
     "ai": {

@@ -6,6 +6,7 @@ import {
   renderStatusLine,
   renderToolResult,
   sanitizeTerminalText,
+  wrapCells,
 } from "../extensions/shared/tui.ts";
 
 const ESC = String.fromCodePoint(27);
@@ -434,6 +435,34 @@ describe("surrogate safety", () => {
     )[1];
 
     expect(lone.test(preview!)).toBe(false);
+  });
+});
+
+describe("cell wrapping", () => {
+  it("keeps wide characters and combining marks whole", () => {
+    expect(wrapCells("abcdef", 4)).toEqual(["abcd", "ef"]);
+    expect(wrapCells("日本語x", 4)).toEqual(["日本", "語x"]);
+    expect(wrapCells("1\u{FE0F}\u{20E3}a\u{301}bc", 4)).toEqual([
+      "1\u{FE0F}\u{20E3}a\u{301}b",
+      "c",
+    ]);
+  });
+
+  it("counts an emoji with a skin tone as two cells", () => {
+    expect(wrapCells("👍🏽👍🏽ab", 4)).toEqual(["👍🏽👍🏽", "ab"]);
+  });
+
+  it("carries colors over to the next row", () => {
+    const red = `${ESC}[31m`;
+    const reset = `${ESC}[39m`;
+    expect(wrapCells(`${red}abcdef${reset}g`, 4)).toEqual([
+      `${red}abcd${ESC}[0m`,
+      `${red}ef${reset}g`,
+    ]);
+  });
+
+  it("gives an empty line one empty row", () => {
+    expect(wrapCells("", 4)).toEqual([""]);
   });
 });
 

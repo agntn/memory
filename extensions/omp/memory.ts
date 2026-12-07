@@ -1,6 +1,5 @@
 import { registerOmpTools, type OmpRenderers } from "@agntn/tools/omp";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { Text } from "@oh-my-pi/pi-tui";
 import {
   createMemoryTools,
   hostSessionId,
@@ -17,12 +16,44 @@ import {
   MEMORY_TOOL_SYMBOLS,
   renderStatusLine,
   renderToolResult,
+  wrapCells,
 } from "../shared/tui.ts";
 import { memoryToolMeta } from "../shared/memory-tool-contract.ts";
 
+/**
+ * Wraps one line, keeping its leading indent on every row.
+ *
+ * @param line - One drawn line.
+ * @param width - Cells the host gives it.
+ * @returns {string[]} The rows.
+ */
+function indentedRows(line: string, width: number): string[] {
+  const indent = /^ */u.exec(line)?.[0] ?? "";
+  const room = Math.max(1, Math.floor(width) - indent.length);
+  return wrapCells(line.slice(indent.length), room).map((row) => indent + row);
+}
+
+/**
+ * Plain rows, since OMP 19.2 took `Text` away.
+ *
+ * @param text - What to draw, line breaks included.
+ * @returns {{ render: (width: number) => string[] }} Rows wrapped once per width.
+ */
+function rows(text: string): { render: (width: number) => string[] } {
+  let drawn = { width: Number.NaN, lines: [] as string[] };
+  return {
+    render(width: number) {
+      if (drawn.width !== width) {
+        drawn = { width, lines: text.split("\n").flatMap((line) => indentedRows(line, width)) };
+      }
+      return drawn.lines;
+    },
+  };
+}
+
 /* OMP keeps the failure flag in the result object it hands the renderer. */
 function resultLine(result: RenderedToolResult, options: RenderOptions, theme: StatusTheme) {
-  return new Text(renderToolResult(result, result.isError ?? false, options, theme), 0, 0);
+  return rows(renderToolResult(result, result.isError ?? false, options, theme));
 }
 
 /**
@@ -35,7 +66,7 @@ function resultLine(result: RenderedToolResult, options: RenderOptions, theme: S
 function renderers(name: MemoryToolName, scope: ProfileParams | undefined): OmpRenderers {
   return {
     renderCall: (args: unknown, options: RenderOptions, theme: StatusTheme) =>
-      new Text(
+      rows(
         renderStatusLine(
           describeToolCall(
             memoryToolMeta[name].label,
@@ -45,8 +76,6 @@ function renderers(name: MemoryToolName, scope: ProfileParams | undefined): OmpR
           ),
           theme,
         ),
-        0,
-        0,
       ),
     renderResult: resultLine,
   };
@@ -62,7 +91,6 @@ export default function memoryExtension(omp: ExtensionAPI) {
     writeSession: (host) => hostSessionId("omp", host),
   });
   registerOmpTools(omp, tools, {
-    Text,
     renderers: Object.fromEntries(
       tools.map((tool) => [tool.name, renderers(tool.name as MemoryToolName, scope)]),
     ),
