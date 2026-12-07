@@ -394,11 +394,20 @@ export const listOutput = Type.Object({
 export const getParameters = Type.Object(
   {
     ...profileParameters,
-    memoryIds: Type.Array(memoryId, {
-      minItems: 1,
-      maxItems: MAX_TOOL_EXPAND,
-      description: memoryFieldDescriptions.memoryIds,
-    }),
+    memoryIds: Type.Optional(
+      Type.Array(memoryId, {
+        minItems: 1,
+        maxItems: MAX_TOOL_EXPAND,
+        description: memoryFieldDescriptions.memoryIds,
+      }),
+    ),
+    memoryId: Type.Optional(
+      Type.String({
+        description: memoryFieldDescriptions.getMemoryId,
+        minLength: 1,
+        pattern: MEMORY_ID_PATTERN,
+      }),
+    ),
     reportSuccessor: Type.Optional(
       Type.Boolean({ description: memoryFieldDescriptions.getReportSuccessor }),
     ),
