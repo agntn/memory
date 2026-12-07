@@ -121,6 +121,20 @@ describe("@agntn/memory/http", () => {
     ]);
   });
 
+  it("says so when a served write has no session", async () => {
+    stubService();
+    const handler = createHttpHandler({ effects: ["read", "write"] });
+
+    const response = await handler.fetch(
+      post("/memory_remember", { namespace: "support", profile: "user-42", content: "hi" }),
+    );
+    const { text } = (await response.json()) as { text: string };
+
+    expect(text.split("\n").at(-1)).toBe(
+      "Stored with no session, so memory_session_delete can't remove it with the rest of its conversation.",
+    );
+  });
+
   it("keeps deletes out until the app serves destructive tools too", async () => {
     const requests = stubService();
     const handler = createHttpHandler({ effects: ["read", "write"] });

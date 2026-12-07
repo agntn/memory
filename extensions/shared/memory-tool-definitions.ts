@@ -280,7 +280,7 @@ function scopedParams(
 }
 
 /**
- * Note a write the host found no session for.
+ * Note a write that got no session.
  *
  * @param result - The executor's result.
  * @param params - The arguments it ran with.
@@ -350,9 +350,7 @@ async function runMemoryTool(
       options,
       ...bound,
     );
-    return spec.stamped === true && surface.writeSession !== undefined
-      ? withSessionNote(result, params)
-      : result;
+    return spec.stamped === true ? withSessionNote(result, params) : result;
   } catch (error) {
     const message = toolErrorMessage(error);
     throw new Error(tools ? tools.withCredentialStep(message, error) : message, { cause: error });
