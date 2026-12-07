@@ -45,7 +45,8 @@ describe("memory CLI under an agent shell", () => {
     ["opencode", { OPENCODE_SESSION_ID: "ses_1" }],
     ["codex", { CODEX_THREAD_ID: "t-1" }],
   ] as const)("keeps one %s session across the directories of a repository", (harness, env) => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "agntn-memory-shell-")));
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "agntn-memory-shell-")));
+    const root = join(parent, "repo ");
     try {
       execFileSync("git", ["init", "-q", root]);
       const nested = join(root, "src", "deep");
@@ -55,7 +56,7 @@ describe("memory CLI under an agent shell", () => {
       expect(shellMemorySessionId(env, nested)).toBe(memorySessionId(harness, root, id));
       expect(shellMemorySessionId(env, root)).toBe(memorySessionId(harness, root, id));
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(parent, { recursive: true, force: true });
     }
   });
 

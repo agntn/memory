@@ -106,7 +106,7 @@ export function projectDirectory(cwd: string): string {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5000,
-    }).trim();
+    }).replace(/\r?\n$/u, "");
     return root || cwd;
   } catch {
     return cwd;
