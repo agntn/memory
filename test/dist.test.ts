@@ -14,3 +14,18 @@ describe("the built package", () => {
     expect([...globSync("dist/**/*.map", { cwd: root }), ...pointers]).toEqual([]);
   });
 });
+
+describe("the source OMP loads", () => {
+  /** Compiled OMP resolves bare imports only below a literal specifier; `cli.ts` runs under Node alone. */
+  it("imports every module by a literal specifier", () => {
+    const computed = globSync("{extensions,src}/**/*.ts", { cwd: root })
+      .filter((file) => file !== join("src", "cli.ts"))
+      .flatMap((file) =>
+        [...readFileSync(join(root, file), "utf8").matchAll(/\bimport\(\s*(?!["'])/gu)].map(
+          () => file,
+        ),
+      );
+
+    expect(computed).toEqual([]);
+  });
+});
