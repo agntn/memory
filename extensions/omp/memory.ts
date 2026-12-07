@@ -12,10 +12,10 @@ import type { RouteHost } from "../shared/memory-ingest-routes.ts";
 import type { TurnContext } from "../shared/memory-ingest-turns.ts";
 import { hostRepository } from "../shared/memory-project-scope.ts";
 import {
-  configuredHarnessScope,
+  configuredExtensionScope,
   configuredIngestTurns,
   configuredProjects,
-  harnessConfigPath,
+  memoryConfigPath,
 } from "../shared/memory-scope.ts";
 import type { ProfileParams } from "../shared/memory-tools.types.ts";
 import type { RenderedToolResult, RenderOptions, StatusTheme } from "../shared/tui.ts";
@@ -165,17 +165,14 @@ function ingestEveryTurns(omp: ExtensionAPI, hooks: IngestHooks): void {
 
 export default function memoryExtension(omp: ExtensionAPI) {
   omp.setLabel("Memory");
-  const scope = configuredHarnessScope("omp");
-  const every = configuredIngestTurns("omp");
+  const scope = configuredExtensionScope();
+  const every = configuredIngestTurns();
   if (every !== undefined) {
     const routes = {
       ...(scope === undefined ? {} : { fallback: scope }),
-      projects: configuredProjects("omp"),
+      projects: configuredProjects(),
     };
-    ingestEveryTurns(
-      omp,
-      createIngestHooks({ routes, every, configPath: harnessConfigPath("omp") }),
-    );
+    ingestEveryTurns(omp, createIngestHooks({ routes, every, configPath: memoryConfigPath() }));
   }
   const tools = createMemoryTools({
     scope,

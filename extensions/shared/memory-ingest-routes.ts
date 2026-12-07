@@ -387,7 +387,7 @@ export function createIngestRouter(options: Readonly<IngestRouterOptions>): Inge
  * What an agent in an unmapped OpenBot channel is told once per session.
  *
  * @param channel - The channel the session works in.
- * @param configPath - Pi's `agntn/memory.json`.
+ * @param configPath - The settings file, `agntn/memory.json`.
  * @returns {string} The note.
  */
 export function unmappedChannelNotice(channel: ChannelSenders, configPath: string): string {

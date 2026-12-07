@@ -17,7 +17,7 @@ import { createTurnIngest, ingestMessages } from "../extensions/shared/memory-in
 import {
   configuredPiOpenBotChannels,
   configuredProjects,
-  harnessConfigPath,
+  memoryConfigPath,
 } from "../extensions/shared/memory-scope.ts";
 import { DatabaseSync } from "node:sqlite";
 import { openBotDatabasePath, openBotSegments } from "../extensions/shared/memory-openbot.ts";
@@ -102,18 +102,18 @@ function widgetsRepo(origin = "https://github.com/acme/widgets"): string {
   return repo;
 }
 
-/* An agent folder holding this `agntn/memory.json`, the one Pi and OMP both read. */
-function piConfig(config: object): string {
+/* A config home holding this `agntn/memory.json`, set as XDG_CONFIG_HOME for Pi and OMP. */
+function memorySettings(config: object): string {
   const piDir = mkdtempSync(join(tmpdir(), "agntn-memory-pi-"));
   mkdirSync(join(piDir, "agntn"), { recursive: true });
   writeFileSync(join(piDir, "agntn", "memory.json"), JSON.stringify(config));
-  vi.stubEnv("PI_CODING_AGENT_DIR", piDir);
+  vi.stubEnv("XDG_CONFIG_HOME", piDir);
   return piDir;
 }
 
 describe("Pi turn ingest", () => {
   it("ingests every tenth turn when nothing sets a count", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "");
@@ -241,7 +241,7 @@ describe("Pi turn ingest", () => {
         "upstream",
         "https://github.com/agntn/my.repo",
       ]);
-      vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+      vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
       vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "aeitwoen");
       vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -330,7 +330,7 @@ describe("Pi turn ingest", () => {
         "origin",
         "https://github.com/oritwoen/website.git",
       ]);
-      vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+      vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
       vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "aeitwoen");
       vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -546,7 +546,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("sends to default/default alone with neither a remote nor a bound scope", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
     const ingest = vi
       .spyOn(memoryToolExecutors, "ingest")
@@ -678,7 +678,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("keeps the unsent chunks after one that may have landed", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "5");
@@ -700,7 +700,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("ingests the new messages every second turn and the rest on shutdown", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "2");
@@ -746,7 +746,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("leaves the assistant's lines between tool calls out of Pi's ingest", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -785,7 +785,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("ingests the command typed, not the template or skill Pi expanded it into", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -825,7 +825,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("keeps the last 16 commands, so one that never expanded falls out", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -854,7 +854,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("pairs a steer that overtakes a follow-up with its own arguments", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -893,7 +893,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("ingests a template called without its arguments as the command", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -922,7 +922,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("swaps only an exact expansion, never a lookalike", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -962,7 +962,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("rewrites only the exact expansion of a template that is all placeholders", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -990,7 +990,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("sends a refused batch again on the next try", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -1015,7 +1015,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("never sends a batch twice when it may have landed", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -1039,7 +1039,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("says a batch refused on shutdown is gone", async () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
     vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "5");
@@ -1055,7 +1055,7 @@ describe("Pi turn ingest", () => {
     );
   });
 
-  it("reads ingestTurns from Pi's scope file", () => {
+  it("reads ingestTurns from the settings file", () => {
     const agentDir = mkdtempSync(join(tmpdir(), "agntn-memory-pi-"));
     mkdirSync(join(agentDir, "agntn"), { recursive: true });
     try {
@@ -1063,7 +1063,7 @@ describe("Pi turn ingest", () => {
         join(agentDir, "agntn", "memory.json"),
         JSON.stringify({ namespace: "default", profile: "oritwoen", ingestTurns: 5 }),
       );
-      vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+      vi.stubEnv("XDG_CONFIG_HOME", agentDir);
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "");
       expect([...loadPi().keys()]).toEqual([
         "session_start",
@@ -1089,7 +1089,7 @@ describe("Pi turn ingest", () => {
     mkdirSync(join(agentDir, "agntn"), { recursive: true });
     try {
       writeFileSync(join(agentDir, "agntn", "memory.json"), JSON.stringify({ ingestTurns: 5 }));
-      vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+      vi.stubEnv("XDG_CONFIG_HOME", agentDir);
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "");
       const tools: string[] = [];
       piMemoryExtension({
@@ -1122,7 +1122,7 @@ describe("Pi turn ingest", () => {
           JSON.stringify({ namespace }),
         );
       }
-      vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+      vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
       vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "aeitwoen");
       vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "50");
@@ -1195,7 +1195,7 @@ describe("Pi turn ingest", () => {
         "origin",
         "https://github.com/agntn/memory.git",
       ]);
-      vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+      vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
       vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "aeitwoen");
       vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "50");
@@ -1239,7 +1239,7 @@ describe("Pi turn ingest", () => {
         join(piDir, "agntn", "memory.json"),
         JSON.stringify({ openbotChannels: { c0: null, c1: "research/project" } }),
       );
-      vi.stubEnv("PI_CODING_AGENT_DIR", piDir);
+      vi.stubEnv("XDG_CONFIG_HOME", piDir);
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "");
       expect([...configuredPiOpenBotChannels()]).toEqual([
         ["c0", null],
@@ -1357,7 +1357,7 @@ describe("Pi turn ingest", () => {
         "origin",
         "https://github.com/agntn/memory.git",
       ]);
-      vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+      vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "50");
       const ingest = vi
         .spyOn(memoryToolExecutors, "ingest")
@@ -1395,7 +1395,7 @@ describe("Pi turn ingest", () => {
     try {
       const cwd = join(agents, "agent-iona");
       mkdirSync(cwd);
-      vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+      vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
       vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "aeitwoen");
       vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "1");
@@ -1431,7 +1431,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("refuses a turn count that isn't a whole number", () => {
-    vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+    vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "2.5");
     expect(loadPi).toThrow("AGNTN_MEMORY_INGEST_TURNS must be a whole number of turns");
   });
@@ -1476,7 +1476,7 @@ describe("Pi turn ingest", () => {
   });
 
   it("reads the projects map, wildcards and null included", () => {
-    const piDir = piConfig({
+    const piDir = memorySettings({
       projects: {
         "Acme-Research/*": "acme/*",
         "acme-research/Old_Widgets": "acme/widgets-legacy",
@@ -1484,7 +1484,7 @@ describe("Pi turn ingest", () => {
       },
     });
     try {
-      expect([...configuredProjects("pi")]).toEqual([
+      expect([...configuredProjects()]).toEqual([
         ["acme-research/*", { namespace: "acme" }],
         ["acme-research/old-widgets", { namespace: "acme", profile: "widgets-legacy" }],
         ["acme/scratch", null],
@@ -1503,9 +1503,9 @@ describe("Pi turn ingest", () => {
     [{ "acme/widgets": "*/widgets" }, "Memory namespace must match"],
     [{ "acme/My_Repo": "acme/a", "acme/my-repo": "acme/b" }, "names the same remote"],
   ])("refuses a malformed projects map: %j", (projects, message) => {
-    const piDir = piConfig({ projects });
+    const piDir = memorySettings({ projects });
     try {
-      expect(() => configuredProjects("pi")).toThrow(message);
+      expect(() => configuredProjects()).toThrow(message);
     } finally {
       rmSync(piDir, { recursive: true, force: true });
     }
@@ -1549,7 +1549,7 @@ describe("Pi turn ingest", () => {
 
   it("checks the mapped namespace and names the remote's key when it's missing", async () => {
     const repo = widgetsRepo("https://github.com/acme-research/widgets");
-    const piDir = piConfig({ projects: { "acme-research/widgets": "acme/widgets-legacy" } });
+    const piDir = memorySettings({ projects: { "acme-research/widgets": "acme/widgets-legacy" } });
     try {
       vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "notes");
       vi.stubEnv("AGNTN_MEMORY_PROFILE", "main");
@@ -1643,7 +1643,7 @@ describe("Pi turn ingest", () => {
       );
       db.close();
 
-      vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+      vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
       vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "aeitwoen");
       vi.stubEnv("AGNTN_MEMORY_PROFILE", "oritwoen");
       vi.stubEnv("AGNTN_MEMORY_INGEST_TURNS", "50");
@@ -1699,7 +1699,7 @@ describe("Pi turn ingest", () => {
         join(piDir, "agntn", "memory.json"),
         JSON.stringify({ openbotChannels: { c1: "research/project" } }),
       );
-      vi.stubEnv("PI_CODING_AGENT_DIR", piDir);
+      vi.stubEnv("XDG_CONFIG_HOME", piDir);
       ingest.mockClear();
       const mapped = loadPi();
       await mapped.get("message_end")!(
@@ -1713,7 +1713,7 @@ describe("Pi turn ingest", () => {
       ]);
       expect(await loadPi().get("before_agent_start")!({}, rhea)).toBeUndefined();
 
-      vi.stubEnv("PI_CODING_AGENT_DIR", "/nonexistent/agntn-memory-test");
+      vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
       const unmapped = loadPi();
       expect(await unmapped.get("before_agent_start")!({}, rhea)).toEqual({
         message: {
@@ -1813,25 +1813,22 @@ function ompContext(options: Readonly<{ subagent?: boolean; idle?: boolean }> = 
 }
 
 describe("OMP turn ingest", () => {
-  it("keeps each harness's settings in its own agent folder", () => {
+  it("reads one settings file under XDG_CONFIG_HOME, else ~/.config", () => {
     const homeDirectory = "/home/ori";
-    const path = (...parts: string[]) => join(homeDirectory, ...parts, "agntn", "memory.json");
     expect([
-      harnessConfigPath("pi", { env: {}, homeDirectory }),
-      harnessConfigPath("omp", { env: {}, homeDirectory }),
-      harnessConfigPath("omp", { env: { PI_CONFIG_DIR: ".omp-dev" }, homeDirectory }),
-      harnessConfigPath("omp", { env: { PI_CODING_AGENT_DIR: "~/work/agent" }, homeDirectory }),
+      memoryConfigPath({}, homeDirectory),
+      memoryConfigPath({ XDG_CONFIG_HOME: "/etc/xdg-ori" }, homeDirectory),
+      memoryConfigPath({ XDG_CONFIG_HOME: "relative/config" }, homeDirectory),
     ]).toEqual([
-      path(".pi", "agent"),
-      path(".omp", "agent"),
-      path(".omp-dev", "agent"),
-      path("work", "agent"),
+      join(homeDirectory, ".config", "agntn", "memory.json"),
+      join("/etc/xdg-ori", "agntn", "memory.json"),
+      join(homeDirectory, ".config", "agntn", "memory.json"),
     ]);
   });
 
-  it("takes the interval and project map from OMP's settings file", async () => {
+  it("takes the interval and project map from the settings file Pi shares", async () => {
     const repo = widgetsRepo();
-    const agentDir = piConfig({
+    const agentDir = memorySettings({
       namespace: "notes",
       profile: "main",
       ingestTurns: 2,

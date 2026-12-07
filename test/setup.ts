@@ -18,7 +18,7 @@ const hostEnvironment = [
   "AGNTN_MEMORY_REDACT",
   "AGNTN_MEMORY_INGEST_TURNS",
   "AGNTN_MEMORY_AGENT_NAMESPACE",
-  "PI_CODING_AGENT_DIR",
+  "XDG_CONFIG_HOME",
   "CLAUDE_PROJECT_DIR",
   "CLAUDE_CODE_SESSION_ID",
   "OPENCODE_SESSION_ID",
@@ -30,8 +30,8 @@ const hostEnvironment = [
 
 for (const name of hostEnvironment) delete process.env[name];
 
-/* Pi's and OMP's scope files live under home, so point both somewhere that can't exist. */
-process.env.PI_CODING_AGENT_DIR = "/nonexistent/agntn-memory-tests";
+/* The settings file falls back to ~/.config, so point it somewhere that can't exist. */
+process.env.XDG_CONFIG_HOME = "/nonexistent/agntn-memory-tests";
 
 /** Pi and OMP ingest by default; a test that needs it sets its own count. */
 process.env.AGNTN_MEMORY_INGEST_TURNS = "0";

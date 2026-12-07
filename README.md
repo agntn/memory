@@ -92,7 +92,7 @@ From the checkout, configure an MCP client with:
 }
 ```
 
-Run the command from the checkout so `pnpm` can find the package. Pi and OMP don't load `.env`. Without these variables, Pi checks `~/.pi/agent/agntn/memory.json`, and OMP checks `~/.omp/agent/agntn/memory.json`.
+Run the command from the checkout so `pnpm` can find the package. Pi and OMP don't load `.env`. Without these variables, both check `~/.config/agntn/memory.json`, or the same path under `XDG_CONFIG_HOME`. One file, two harnesses.
 
 Pi and OMP also ingest the conversation on their own, no tool call needed. OMP doesn't have to wait for the model to remember anymore. Every tenth turn, what you and the model wrote since the last batch goes to `memory_ingest` under the session ID. Both count a turn as one model response with its tool calls.
 
@@ -102,7 +102,7 @@ The batch lands in the project, not on you. A checkout whose `upstream` or `orig
 
 The owner hears about it too. A copy goes to `default/agntn`, and `oritwoen/website` feeds `default/oritwoen`. One profile per owner, every repo in it.
 
-A move shouldn't split your history in two. Your repo moved house, but its memory can follow. Map its new remote to its existing history in `~/.pi/agent/agntn/memory.json` for Pi or `~/.omp/agent/agntn/memory.json` for OMP.
+A move shouldn't split your history in two. Your repo moved house, but its memory can follow. Map its new remote to its existing history in `~/.config/agntn/memory.json`.
 
 ```json
 { "projects": { "acme-research/*": "acme/*", "acme-research/widgets": "acme/widgets-legacy" } }
@@ -130,7 +130,7 @@ A channel with no project gets `null`. A channel missing from the map still work
 
 Ingest keeps the envelope out of the conversation. In OpenBot, a message ends with only `author` when Pi knows who wrote it: you, a teammate or the agent itself. Outside OpenBot, it adds nothing. The service doesn't need another memory saying the harness is Pi. The session ID already names the harness and project.
 
-Agents delete things now and then. A missing file comes back from `agentNamespace` in `~/.pi/agent/agntn/memory.json` or `AGNTN_MEMORY_AGENT_NAMESPACE`, `{name}` by default, and Pi tells you it wrote one. `"{name}-bot"` turns Iona into `iona-bot`. Saved memories OpenBot pastes into a message stay out, so old facts don't come back as news.
+Agents delete things now and then. A missing file comes back from `agentNamespace` in `~/.config/agntn/memory.json` or `AGNTN_MEMORY_AGENT_NAMESPACE`, `{name}` by default, and Pi tells you it wrote one. `"{name}-bot"` turns Iona into `iona-bot`. Saved memories OpenBot pastes into a message stay out, so old facts don't come back as news.
 
 Cloudflare creates profiles on the first write, but not namespaces. When the project's namespace is missing, Pi or OMP tells the agent at the start of a run, and the conversation goes to your scope. You can't call tools, the agent can. One `memory_namespace_create` later the next ingest goes to the project, and nobody restarts anything.
 

@@ -14,12 +14,12 @@ import { createIngestHooks, type IngestHooks } from "../shared/memory-ingest-hoo
 import { messageText, type TurnContext } from "../shared/memory-ingest-turns.ts";
 import { openBotDatabasePath } from "../shared/memory-openbot.ts";
 import {
-  configuredHarnessScope,
+  configuredExtensionScope,
   configuredIngestTurns,
   configuredPiAgentNamespaceTemplate,
   configuredPiOpenBotChannels,
   configuredProjects,
-  harnessConfigPath,
+  memoryConfigPath,
 } from "../shared/memory-scope.ts";
 import type { ProfileParams } from "../shared/memory-tools.types.ts";
 import type { RenderedToolResult, RenderOptions, StatusTheme } from "../shared/tui.ts";
@@ -171,21 +171,21 @@ function ingestEveryTurns(pi: ExtensionAPI, hooks: IngestHooks): void {
 }
 
 export default function memoryExtension(pi: ExtensionAPI) {
-  const scope = configuredHarnessScope("pi");
+  const scope = configuredExtensionScope();
   const openBotDatabase = openBotDatabasePath();
   const fields = hostMemoryFields(
     openBotDatabase === undefined ? "pi" : { harness: "pi", app: "openbot" },
   );
-  const every = configuredIngestTurns("pi");
+  const every = configuredIngestTurns();
   if (every !== undefined) {
     const routes = {
       ...(scope === undefined ? {} : { fallback: scope }),
       ...(openBotDatabase === undefined ? {} : { openBotDatabase }),
       openBotChannels: configuredPiOpenBotChannels(),
-      projects: configuredProjects("pi"),
+      projects: configuredProjects(),
       agentNamespace: configuredPiAgentNamespaceTemplate(),
     };
-    ingestEveryTurns(pi, createIngestHooks({ routes, every, configPath: harnessConfigPath("pi") }));
+    ingestEveryTurns(pi, createIngestHooks({ routes, every, configPath: memoryConfigPath() }));
   }
   const tools = createMemoryTools({
     scope,
