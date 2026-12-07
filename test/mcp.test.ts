@@ -819,6 +819,89 @@ describe("memory MCP server", () => {
     }
   });
 
+  describe("a client's session in _meta", () => {
+    const codexMeta = {
+      "x-codex-turn-metadata": { session_id: "thread-1", thread_id: "thread-1" },
+      threadId: "thread-1",
+      sessionId: "thread-1",
+    };
+
+    /* Connects a client to a fresh server and returns the bodies its remember calls send. */
+    async function remember(
+      server: ReturnType<typeof createMcpServer>,
+      meta?: Record<string, unknown>,
+    ) {
+      vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
+      vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+      const bodies: Array<Record<string, unknown>> = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+          bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return Response.json({ success: true, result: storedMemory("memory-meta") });
+        }),
+      );
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "memory-test", version: "1.0.0" });
+      openConnections.push(client, server);
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+      const response = await client.callTool({
+        name: "memory_remember",
+        arguments: { namespace: "notes", profile: "main", content: "fact" },
+        ...(meta === undefined ? {} : { _meta: meta }),
+      });
+      return { bodies, text: (response.content as Array<{ text: string }>)[0]?.text ?? "" };
+    }
+
+    it.each([
+      ["codex", codexMeta, "thread-1"],
+      ["opencode", { "ai.opencode/sessionID": "ses_1", progressToken: 1 }, "ses_1"],
+    ])(
+      "stamps %s writes on a shared host with their session and harness",
+      async (harness, meta, id) => {
+        const { bodies, text } = await remember(createMcpServer(), meta);
+
+        expect(bodies).toEqual([
+          { content: `fact\n\nharness: ${harness}`, sessionId: memorySessionId(harness, "/", id) },
+        ]);
+        expect(text).not.toContain("no session");
+      },
+    );
+
+    it("keys a stdio client's session on the git root", async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "agntn-memory-meta-")));
+      mkdirSync(join(root, "src"));
+      execFileSync("git", ["init", "-q", root]);
+      try {
+        const { bodies } = await remember(createMcpServer({ cwd: join(root, "src") }), codexMeta);
+
+        expect(bodies[0]?.sessionId).toBe(memorySessionId("codex", root, "thread-1"));
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("says so when a write has no session to carry", async () => {
+      const { bodies, text } = await remember(createMcpServer(), {
+        sessionId: "unknown-client",
+        threadId: "unknown-client",
+        "ai.opencode/sessionID": " ",
+      });
+
+      expect(bodies).toEqual([{ content: "fact" }]);
+      expect(text.split("\n").at(-1)).toBe(
+        "Stored with no session, so memory_session_delete can't remove it with the rest of its conversation.",
+      );
+    });
+
+    it("keeps the harness the environment names over the one in _meta", async () => {
+      vi.stubEnv("AGNTN_MEMORY_FIELDS", '{"harness":"hub"}');
+      const { bodies } = await remember(createMcpServer(), codexMeta);
+
+      expect(bodies[0]?.content).toBe("fact\n\nharness: hub");
+    });
+  });
+
   it("executes a tool against the configured Cloudflare namespace", async () => {
     const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
     vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");

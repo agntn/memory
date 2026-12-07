@@ -27,12 +27,14 @@ import {
   callMemoryFields,
   type MemoryFields,
   stampMemoryContent,
+  withHarnessField,
   withRepositoryField,
 } from "./memory-fields.ts";
 import {
   DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS,
   memoryToolMeta,
   memoryToolProgress,
+  SESSIONLESS_WRITE_NOTE,
 } from "./memory-tool-contract.ts";
 import type * as MemoryTools from "./memory-tools.ts";
 import type { MemoryToolResult, ProfileParams } from "./memory-tools.types.ts";
@@ -82,6 +84,8 @@ export interface MemoryToolOptions {
   readonly fields?: MemoryFields;
   /** The `owner/repo` a write's `repository` field names, read from the call's `host`. */
   readonly repository?: (host: unknown) => string | undefined;
+  /** The call's harness, read from its `host`; one in `fields` wins. */
+  readonly harness?: (host: unknown) => string | undefined;
 }
 
 /** How far the configured scope reaches into a call: administration, a profile read, or a write. */
@@ -276,6 +280,24 @@ function scopedParams(
 }
 
 /**
+ * Note a write the host found no session for.
+ *
+ * @param result - The executor's result.
+ * @param params - The arguments it ran with.
+ * @returns {MemoryToolResult} The result, with a closing line when the write had no session.
+ */
+function withSessionNote(result: MemoryToolResult, params: object): MemoryToolResult {
+  const { sessionId } = params as { sessionId?: unknown };
+  if (typeof sessionId === "string" && sessionId !== "") return result;
+  const [first, ...rest] = result.content;
+  if (first === undefined) return result;
+  return {
+    ...result,
+    content: [{ ...first, text: `${first.text}\n${SESSIONLESS_WRITE_NOTE}` }, ...rest],
+  };
+}
+
+/**
  * Stamp the host's fields, then the caller's, before any copy line or exact read.
  *
  * @param params - Scoped arguments of a tool that writes `content`.
@@ -286,7 +308,10 @@ function scopedParams(
  */
 function withFields(params: object, host: unknown, surface: MemoryToolOptions): object {
   const { fields: caller, ...rest } = params as { content: string; fields?: unknown };
-  const hostFields = withRepositoryField(surface.fields, surface.repository?.(host));
+  const hostFields = withRepositoryField(
+    withHarnessField(surface.fields, surface.harness?.(host)),
+    surface.repository?.(host),
+  );
   const fields = callMemoryFields(hostFields, caller);
   return fields === undefined
     ? rest
@@ -320,7 +345,14 @@ async function runMemoryTool(
     tools = await loadExecutors();
     const options: AbortOptions = { signal: context.signal };
     const bound = surface.binding === undefined ? [] : [surface.binding];
-    return await tools.memoryToolExecutors[spec.operation](params as never, options, ...bound);
+    const result = await tools.memoryToolExecutors[spec.operation](
+      params as never,
+      options,
+      ...bound,
+    );
+    return spec.stamped === true && surface.writeSession !== undefined
+      ? withSessionNote(result, params)
+      : result;
   } catch (error) {
     const message = toolErrorMessage(error);
     throw new Error(tools ? tools.withCredentialStep(message, error) : message, { cause: error });

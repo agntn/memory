@@ -138,6 +138,20 @@ export function withRepositoryField(
   return Object.freeze({ ...fields, repository });
 }
 
+/**
+ * The call's harness first, so a harness in the host's fields wins.
+ *
+ * @param fields - Fields the host stamps, if any.
+ * @param harness - Harness the call came from, if the host can tell.
+ * @returns {MemoryFields | undefined} The host's block.
+ */
+export function withHarnessField(
+  fields: MemoryFields | undefined,
+  harness: string | undefined,
+): MemoryFields | undefined {
+  return harness === undefined ? fields : Object.freeze({ harness, ...fields });
+}
+
 /** Keys only the host fills in, so a caller can't claim a harness or repository it isn't in. */
 const hostOwnedKeys: ReadonlySet<string> = new Set(["harness", "app", "repository"]);
 
