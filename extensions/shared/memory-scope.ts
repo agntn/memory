@@ -318,22 +318,21 @@ export function detectedMemoryHarness(
 
 /**
  * Derive Grok CLI's stable session key from the environment injected into MCP children.
- * Grok injects only GROK_SESSION_ID and starts the child in the project root, so the child's
- * own working directory stands in for a directory variable. Both harnesses leak their session
- * variable into shell subprocesses, so a nested launch can carry both markers at once and the
- * caller decides which harness wins.
+ * Grok injects only GROK_SESSION_ID, so the git root of the child's directory stands in for one.
+ * Both harnesses leak their session variable into shell subprocesses, so a nested launch can
+ * carry both markers at once and the caller decides which harness wins.
  *
  * @param env - Child-process environment supplied by Grok CLI.
- * @param cwd - Child working directory used as the project component.
+ * @param cwd - Project directory, by default the git root of the child's.
  * @returns {string | undefined} The derived key, or `undefined` outside a Grok CLI session.
  */
 export function grokMemorySessionId(
   env: Readonly<NodeJS.ProcessEnv> = process.env,
-  cwd: string = process.cwd(),
+  cwd?: string,
 ): string | undefined {
   const conversationId = env.GROK_SESSION_ID?.trim();
   if (!conversationId) return undefined;
-  return memorySessionId("grok", cwd, conversationId);
+  return memorySessionId("grok", cwd ?? projectDirectory(process.cwd()), conversationId);
 }
 
 /**

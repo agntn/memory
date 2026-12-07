@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -771,6 +771,52 @@ describe("memory MCP server", () => {
         },
       },
     ]);
+  });
+
+  it("keys a Grok session on the git root when the server starts below it", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agntn-memory-grok-")));
+    const nested = join(root, "src");
+    mkdirSync(nested);
+    execFileSync("git", ["init", "-q", root]);
+    vi.spyOn(process, "cwd").mockReturnValue(nested);
+    vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "notes");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "main");
+    vi.stubEnv("GROK_SESSION_ID", "grok-conversation-7");
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return Response.json({
+          success: true,
+          result: {
+            id: "memory-grok-root",
+            type: "fact",
+            summary: "remembered",
+            content: "remembered",
+            sessionId: null,
+            createdAt: "2026-12-07T00:00:00.000Z",
+            updatedAt: "2026-12-07T00:00:00.000Z",
+          },
+        });
+      }),
+    );
+    try {
+      const client = await connectTestClient();
+
+      const response = await client.callTool({
+        name: "memory_remember",
+        arguments: { content: "from src" },
+      });
+
+      expect(response.isError).not.toBe(true);
+      expect(bodies[0]?.sessionId).toBe(memorySessionId("grok", root, "grok-conversation-7"));
+    } finally {
+      vi.mocked(process.cwd).mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("executes a tool against the configured Cloudflare namespace", async () => {
