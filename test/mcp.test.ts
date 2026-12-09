@@ -239,6 +239,10 @@ describe("memory MCP server", () => {
         method: "GET",
       },
       {
+        path: "/client/v4/accounts/account/agent-memory/namespaces/default/profiles/agent/memories/mem-old",
+        method: "GET",
+      },
+      {
         path: "/client/v4/accounts/account/agent-memory/namespaces/default/profiles/agent/recall",
         method: "POST",
       },
@@ -313,6 +317,10 @@ describe("memory MCP server", () => {
     expect(requests.map(({ url, method }) => ({ path: new URL(url).pathname, method }))).toEqual([
       {
         path: "/client/v4/accounts/account/agent-memory/namespaces/default/profiles/agent/memories/mem-new",
+        method: "GET",
+      },
+      {
+        path: "/client/v4/accounts/account/agent-memory/namespaces/default/profiles/agent/memories/mem-old",
         method: "GET",
       },
       {

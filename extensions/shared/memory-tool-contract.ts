@@ -133,11 +133,11 @@ export const memoryToolMeta = {
   },
   memory_supersede: {
     label: "Supersede Memory",
-    description: `Replace one durable memory without deleting the old record first. Stores the replacement and confirms it by exact read and recall. A replacement on the old memory's topic supersedes it the moment it is stored, and then the old id stays as history that memory_get still reads; otherwise the old id is deleted. This is not atomic: a failed check or delete reports both ids and keeps the replacement available for cleanup. Never retry a failed call with the same content: a second identical memory supersedes the first replacement, which then never reaches recall; finish with memory_supersession_resume and the ids the failure reported. With copies, the old memory's copies in other profiles get replaced the same way, after the main one. ${MEMORY_SUMMARY_TRUST_GUIDANCE}`,
+    description: `Replace one durable memory without deleting the old record first. Stores the replacement and reads it back exactly. A fact or instruction on the old memory's topic supersedes it the moment it is stored: the old id stays as history that memory_get still reads, and the call returns without polling recall, the same result memory_remember gives. Otherwise the old id is deleted, but only once recall finds the replacement for query. This is not atomic: a failed check or delete reports both ids and keeps the replacement available for cleanup. Never retry a failed call with the same content: a second identical memory supersedes the first replacement, which then never reaches recall; finish with memory_supersession_resume and the ids the failure reported. With copies, the old memory's copies in other profiles get replaced the same way, after the main one. ${MEMORY_SUMMARY_TRUST_GUIDANCE}`,
   },
   memory_supersession_resume: {
     label: "Resume Memory Supersession",
-    description: `Finish an interrupted memory_supersede call from the replacement it already stored. Confirms the existing replacement by exact id and content and in recall, then deletes the old id unless the replacement superseded it, without creating another memory. A failed check keeps both records. ${MEMORY_SUMMARY_TRUST_GUIDANCE}`,
+    description: `Finish an interrupted memory_supersede call from the replacement it already stored. Confirms the existing replacement by exact id and content. An old id the replacement superseded stays as history; any other is deleted once recall finds the replacement. Nothing new is written. A failed check keeps both records. ${MEMORY_SUMMARY_TRUST_GUIDANCE}`,
   },
   memory_recall_wait: {
     label: "Wait for Recall",
