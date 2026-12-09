@@ -3242,6 +3242,8 @@ describe("supersession report", () => {
     expect(oldReads).toBe(2);
     expect(requests.some(({ call }) => call.startsWith("DELETE"))).toBe(false);
     expect(result.details).toMatchObject({ oldMemoryDeleted: false, attempts: 1 });
+    expect(textOf(result)).toContain("as history");
+    expect(textOf(result)).not.toContain("recall wasn't polled");
   });
 
   it("names both ids and deletes nothing when cancelled while reading the old id", async () => {

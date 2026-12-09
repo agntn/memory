@@ -925,9 +925,13 @@ async function readReplacement(
   return memory;
 }
 
-/** Said when the old id outlives the call. Recall can't change that, so nobody waited on it. */
+/** Said when the old id outlives the call. */
 const OLD_KEPT_NOTE =
-  " The service had already superseded the old id, so memory_get still reads it as history. Nothing was deleted, so recall wasn't polled; memory_recall_wait checks the replacement there.";
+  " The service had already superseded the old id, so memory_get still reads it as history.";
+
+/** Recall can't change a kept old id, so nobody waited on it. */
+const RECALL_SKIPPED_NOTE =
+  " Nothing was deleted, so recall wasn't polled; memory_recall_wait checks the replacement there.";
 
 /**
  * Whether the replacement's own write superseded the old id.
@@ -1042,7 +1046,7 @@ async function retireOldMemory(
 }
 
 /**
- * Read the replacement back, then delete the old id only if the service kept it live.
+ * Read the replacement back, then delete the old id unless the service superseded it.
  *
  * @param step - Both ids, the call and its wording.
  * @param options - Request cancellation.
@@ -1083,15 +1087,15 @@ async function completeSupersession(
     ...visibility,
     ...(step.superseded === undefined ? {} : { superseded: step.superseded }),
   };
-  const waited =
+  const outcome =
     visibility === undefined
-      ? ""
-      : ` after ${visibility.waitMilliseconds} ms and ${attemptsText(visibility.attempts)}`;
+      ? `.${OLD_KEPT_NOTE}${RECALL_SKIPPED_NOTE}`
+      : ` after ${visibility.waitMilliseconds} ms and ${attemptsText(visibility.attempts)}.${kept ? OLD_KEPT_NOTE : ""}`;
   return {
     content: [
       {
         type: "text",
-        text: `${step.done} in ${memoryTarget(params)}${waited}.${kept ? OLD_KEPT_NOTE : ""} ${WRITTEN_CONTENT_NOTE}${step.superseded === undefined ? "" : SUPERSEDED_REPLACED_NOTE} ${SUMMARY_TRUST_NOTE}\n${json({ ...details, newMemory: writtenRecord(memory, params.content) })}`,
+        text: `${step.done} in ${memoryTarget(params)}${outcome} ${WRITTEN_CONTENT_NOTE}${step.superseded === undefined ? "" : SUPERSEDED_REPLACED_NOTE} ${SUMMARY_TRUST_NOTE}\n${json({ ...details, newMemory: writtenRecord(memory, params.content) })}`,
       },
     ],
     details,
