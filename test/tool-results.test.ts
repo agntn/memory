@@ -644,6 +644,7 @@ describe("memory supersession", () => {
       expect(requests).toEqual([
         ...(operation === "supersede" ? [{ path: `${prefix}/remember`, method: "POST" }] : []),
         { path: `${prefix}/memories/mem-new`, method: "GET" },
+        { path: `${prefix}/memories/mem-old`, method: "GET" },
         { path: `${prefix}/recall`, method: "POST" },
       ]);
     },
@@ -686,6 +687,7 @@ describe("memory supersession", () => {
     expect(requests).toEqual([
       { path: `${prefix}/remember`, method: "POST" },
       { path: `${prefix}/memories/mem-new`, method: "GET" },
+      { path: `${prefix}/memories/mem-old`, method: "GET" },
       { path: `${prefix}/recall`, method: "POST" },
     ]);
   });
@@ -726,6 +728,10 @@ describe("memory supersession", () => {
     expect(requests.map(({ url, method }) => ({ path: new URL(url).pathname, method }))).toEqual([
       {
         path: "/client/v4/accounts/account/agent-memory/namespaces/supersede-resume/profiles/agent/memories/mem-new",
+        method: "GET",
+      },
+      {
+        path: "/client/v4/accounts/account/agent-memory/namespaces/supersede-resume/profiles/agent/memories/mem-old",
         method: "GET",
       },
       {
@@ -873,7 +879,7 @@ describe("memory supersession", () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain("mem-old");
     expect((error as Error).message).toContain("mem-new");
-    expect(urls.some((url) => url.endsWith("/memories/mem-old"))).toBe(false);
+    expect(urls.filter((url) => url.endsWith("/memories/mem-old"))).toHaveLength(1);
     expect(urls.filter((url) => url.endsWith("/memories/mem-new"))).toHaveLength(1);
   });
 
@@ -2534,11 +2540,13 @@ describe("supersede copies", () => {
       "notes/shared GET memories/copy-old",
       "research/project POST remember",
       "research/project GET memories/new-project",
+      "research/project GET memories/mem-old",
       "research/project POST recall",
       "research/project GET memories/mem-old",
       "research/project DELETE memories/mem-old",
       "notes/shared POST remember",
       "notes/shared GET memories/new-shared",
+      "notes/shared GET memories/copy-old",
       "notes/shared POST recall",
       "notes/shared GET memories/copy-old",
       "notes/shared DELETE memories/copy-old",
@@ -2548,7 +2556,7 @@ describe("supersede copies", () => {
       "notes/shared": { "new-shared": "the notebook is blue" },
     });
     expect(textOf(result).split("\n")[0]).toBe(
-      "Superseded the memory in 2 profiles: each new record was read back and found by recall before its old id was deleted or kept as history. Content that matches what this call passed is left out; memory_get reads it whole.",
+      "Superseded the memory in 2 profiles: each new record was read back, an old id the service had superseded stayed as history, and any other was deleted once recall found its replacement. Content that matches what this call passed is left out; memory_get reads it whole.",
     );
     expect(records(result)).toEqual([
       expect.objectContaining({
@@ -3125,7 +3133,7 @@ describe("supersession report", () => {
     );
   });
 
-  it("keeps the old id as history when the replacement's write already superseded it", async () => {
+  it("keeps the old id as history without polling recall when the replacement's write already superseded it", async () => {
     const requests = stubReport({
       candidates: { "*": [["new-project", 0.9]] },
       superseded: ["mem-old"],
@@ -3143,12 +3151,12 @@ describe("supersession report", () => {
     expect(requests.map(({ call }) => call)).toEqual([
       "POST remember",
       "GET memories/new-project",
-      "POST recall",
       "GET memories/mem-old",
     ]);
     expect(result.details).toMatchObject({ oldMemoryId: "mem-old", oldMemoryDeleted: false });
+    expect(result.details).not.toHaveProperty("attempts");
     expect(textOf(result)).toContain(
-      "The service had already superseded the old id, so memory_get still reads it as history.",
+      "The service had already superseded the old id, so memory_get still reads it as history. Nothing was deleted, so recall wasn't polled",
     );
   });
 
@@ -3164,11 +3172,15 @@ describe("supersession report", () => {
       timeoutSeconds: 30,
     });
 
-    expect(requests.map(({ call }) => call).slice(-2)).toEqual([
+    expect(requests.map(({ call }) => call)).toEqual([
+      "POST remember",
+      "GET memories/new-project",
+      "GET memories/mem-old",
+      "POST recall",
       "GET memories/mem-old",
       "DELETE memories/mem-old",
     ]);
-    expect(result.details).toMatchObject({ oldMemoryDeleted: true });
+    expect(result.details).toMatchObject({ oldMemoryDeleted: true, attempts: 1 });
     expect(textOf(result)).not.toContain("as history");
   });
 
@@ -3197,6 +3209,41 @@ describe("supersession report", () => {
 
     expect(requests.map(({ call }) => call).slice(-1)).toEqual(["DELETE memories/mem-old"]);
     expect(result.details).toMatchObject({ oldMemoryDeleted: true });
+  });
+
+  it("keeps an old id whose supersession showed up only after the recall wait", async () => {
+    const requests = stubReport({
+      candidates: { "*": [["new-project", 0.9]] },
+      superseded: ["mem-old"],
+    });
+    const fetch = globalThis.fetch;
+    let oldReads = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).endsWith("/memories/mem-old") && init?.method === undefined) {
+          oldReads += 1;
+          if (oldReads === 1)
+            return Response.json({ success: true, result: storedMemory("mem-old") });
+        }
+        return fetch(input, init);
+      }),
+    );
+
+    const result = await memoryToolExecutors.supersede({
+      namespace: "research",
+      profile: "project",
+      oldMemoryId: "mem-old",
+      content: "the notebook is blue",
+      query: "notebook colour",
+      timeoutSeconds: 30,
+    });
+
+    expect(oldReads).toBe(2);
+    expect(requests.some(({ call }) => call.startsWith("DELETE"))).toBe(false);
+    expect(result.details).toMatchObject({ oldMemoryDeleted: false, attempts: 1 });
+    expect(textOf(result)).toContain("as history");
+    expect(textOf(result)).not.toContain("recall wasn't polled");
   });
 
   it("names both ids and deletes nothing when cancelled while reading the old id", async () => {
@@ -3290,7 +3337,6 @@ describe("supersession report", () => {
       "POST remember",
       "GET memories/mem-old",
       "GET memories/new-project",
-      "POST recall",
       "GET memories/mem-old",
     ]);
     expect(result.details).toMatchObject({

@@ -905,7 +905,7 @@ async function waitForRecallCandidate(
   );
 }
 
-async function verifyReplacement(
+async function readReplacement(
   profile: MemoryProfile,
   replacement: Readonly<{
     replacementMemoryId: string;
@@ -913,7 +913,7 @@ async function verifyReplacement(
     contentMatches: (stored: string, content: string) => boolean;
   }>,
   options: AbortOptions,
-): Promise<{ memory: Memory; visibility: RecallVisibility }> {
+): Promise<Memory> {
   const { replacementMemoryId, params, contentMatches } = replacement;
   if (replacementMemoryId === params.oldMemoryId) {
     throw new Error("Replacement reused the old memory id");
@@ -922,23 +922,16 @@ async function verifyReplacement(
   if (memory.id !== replacementMemoryId || !contentMatches(memory.content, params.content)) {
     throw new Error("Exact replacement read did not match the stored id and content");
   }
-  const visibility = await waitForRecallCandidate(
-    profile,
-    {
-      namespace: params.namespace,
-      profile: params.profile,
-      memoryId: replacementMemoryId,
-      query: params.query,
-      timeoutSeconds: params.timeoutSeconds,
-    },
-    { signal: options.signal, stored: true },
-  );
-  return { memory, visibility };
+  return memory;
 }
 
 /** Said when the old id outlives the call. */
 const OLD_KEPT_NOTE =
   " The service had already superseded the old id, so memory_get still reads it as history.";
+
+/** Recall can't change a kept old id, so nobody waited on it. */
+const RECALL_SKIPPED_NOTE =
+  " Nothing was deleted, so recall wasn't polled; memory_recall_wait checks the replacement there.";
 
 /**
  * Whether the replacement's own write superseded the old id.
@@ -1001,14 +994,73 @@ interface SupersessionStep {
   readonly superseded?: SupersessionReport;
 }
 
+/**
+ * The error for a replacement that failed a check, before anything was deleted.
+ *
+ * @param step - The step whose wording names both ids.
+ * @param error - What failed.
+ * @returns {Error} The message to throw.
+ */
+function verificationError(step: Readonly<SupersessionStep>, error: unknown): Error {
+  return new Error(
+    `${step.verifyFailure}: ${quoteToolText(toolErrorMessage(error))}. The old memory was not deleted; keep both ids for cleanup.`,
+    { cause: error },
+  );
+}
+
+/**
+ * Wait until recall finds the replacement, then delete the old id unless the service superseded it meanwhile.
+ *
+ * @param step - Both ids, the call and its wording.
+ * @param call - The verified replacement and abort signal.
+ * @returns {Promise<{ kept: boolean; visibility: RecallVisibility }>} Whether the old id stayed, and the recall wait.
+ * @throws {Error} Naming both ids when recall misses or a read or the delete fails.
+ */
+async function retireOldMemory(
+  step: Readonly<SupersessionStep>,
+  call: Readonly<{ replacement: Memory }> & AbortOptions,
+): Promise<{ kept: boolean; visibility: RecallVisibility }> {
+  const { profile, params, replacementMemoryId } = step;
+  let visibility: RecallVisibility;
+  try {
+    visibility = await waitForRecallCandidate(
+      profile,
+      {
+        namespace: params.namespace,
+        profile: params.profile,
+        memoryId: replacementMemoryId,
+        query: params.query,
+        timeoutSeconds: params.timeoutSeconds,
+      },
+      { signal: call.signal, stored: true },
+    );
+  } catch (error) {
+    throw verificationError(step, error);
+  }
+  // A delete can't be undone, so a supersession that showed up late still saves the history.
+  const kept = await supersededByReplacement(profile, { oldMemoryId: params.oldMemoryId, ...call });
+  if (!kept) {
+    await deleteOldMemory(profile, { ...params, replacementMemoryId }, { signal: call.signal });
+  }
+  return { kept, visibility };
+}
+
+/**
+ * Read the replacement back, then delete the old id unless the service superseded it.
+ *
+ * @param step - Both ids, the call and its wording.
+ * @param options - Request cancellation.
+ * @returns {Promise<MemoryToolResult>} The finished supersession.
+ * @throws {Error} Naming both ids when a check or the delete fails.
+ */
 async function completeSupersession(
   step: SupersessionStep,
   options: AbortOptions,
 ): Promise<MemoryToolResult> {
   const { profile, params, replacementMemoryId } = step;
-  let verified: { memory: Memory; visibility: RecallVisibility };
+  let memory: Memory;
   try {
-    verified = await verifyReplacement(
+    memory = await readReplacement(
       profile,
       {
         replacementMemoryId,
@@ -1018,30 +1070,32 @@ async function completeSupersession(
       options,
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `${step.verifyFailure}: ${quoteToolText(message)}. The old memory was not deleted; keep both ids for cleanup.`,
-      { cause: error },
-    );
+    throw verificationError(step, error);
   }
-  const kept = await supersededByReplacement(profile, {
+  const call = { replacement: memory, ...options };
+  const history = await supersededByReplacement(profile, {
     oldMemoryId: params.oldMemoryId,
-    replacement: verified.memory,
-    ...options,
+    ...call,
   });
-  if (!kept) await deleteOldMemory(profile, { ...params, replacementMemoryId }, options);
+  const { kept, visibility } = history
+    ? { kept: true, visibility: undefined }
+    : await retireOldMemory(step, call);
   const details = {
     oldMemoryId: params.oldMemoryId,
     oldMemoryDeleted: !kept,
-    newMemory: verified.memory,
-    ...verified.visibility,
+    newMemory: memory,
+    ...visibility,
     ...(step.superseded === undefined ? {} : { superseded: step.superseded }),
   };
+  const outcome =
+    visibility === undefined
+      ? `.${OLD_KEPT_NOTE}${RECALL_SKIPPED_NOTE}`
+      : ` after ${visibility.waitMilliseconds} ms and ${attemptsText(visibility.attempts)}.${kept ? OLD_KEPT_NOTE : ""}`;
   return {
     content: [
       {
         type: "text",
-        text: `${step.done} in ${memoryTarget(params)} after ${verified.visibility.waitMilliseconds} ms and ${attemptsText(verified.visibility.attempts)}.${kept ? OLD_KEPT_NOTE : ""} ${WRITTEN_CONTENT_NOTE}${step.superseded === undefined ? "" : SUPERSEDED_REPLACED_NOTE} ${SUMMARY_TRUST_NOTE}\n${json({ ...details, newMemory: writtenRecord(verified.memory, params.content) })}`,
+        text: `${step.done} in ${memoryTarget(params)}${outcome} ${WRITTEN_CONTENT_NOTE}${step.superseded === undefined ? "" : SUPERSEDED_REPLACED_NOTE} ${SUMMARY_TRUST_NOTE}\n${json({ ...details, newMemory: writtenRecord(memory, params.content) })}`,
       },
     ],
     details,
@@ -1898,7 +1952,7 @@ async function supersedeCopies(
     content: [
       {
         type: "text",
-        text: `Superseded the memory in ${replaced.length} profiles: each new record was read back and found by recall before its old id was deleted or kept as history.${sourceNote} ${WRITTEN_CONTENT_NOTE}${report}\n${recordLines(lines)}`,
+        text: `Superseded the memory in ${replaced.length} profiles: each new record was read back, an old id the service had superseded stayed as history, and any other was deleted once recall found its replacement.${sourceNote} ${WRITTEN_CONTENT_NOTE}${report}\n${recordLines(lines)}`,
       },
     ],
     details: { records: lines },
