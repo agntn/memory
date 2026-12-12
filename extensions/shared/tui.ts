@@ -92,7 +92,14 @@ export const MEMORY_TOOL_SYMBOLS = {
 } as const;
 
 /** Argument carrying the subject of the call, most specific first. */
-const CALL_SUBJECT_KEYS = ["query", "content", "memoryIds", "memoryId", "sessionId"] as const;
+const CALL_SUBJECT_KEYS = [
+  "query",
+  "content",
+  "memoryIds",
+  "memoryId",
+  "sessionId",
+  "jobId",
+] as const;
 
 /** Human labels for arguments worth showing next to the subject. */
 const CALL_META_LABELS = {

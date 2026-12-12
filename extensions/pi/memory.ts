@@ -12,6 +12,7 @@ import { hostRepository } from "../shared/memory-project-scope.ts";
 import type { RouteHost } from "../shared/memory-ingest-routes.ts";
 import { createIngestHooks, type IngestHooks } from "../shared/memory-ingest-hooks.ts";
 import { messageText, type TurnContext } from "../shared/memory-ingest-turns.ts";
+import { withMemoryJobs } from "../shared/memory-jobs.ts";
 import { openBotDatabasePath } from "../shared/memory-openbot.ts";
 import {
   configuredExtensionScope,
@@ -61,15 +62,19 @@ function resultLine(...[result, options, theme, context]: PiResultArguments) {
  * @param scope - Namespace and profile the host defaults to, if any.
  * @returns {PiRenderers} Call and result renderers for the tool.
  */
-function renderers(name: MemoryToolName, scope: ProfileParams | undefined): PiRenderers {
+function renderers(
+  name: MemoryToolName | "memory_job_status",
+  scope: ProfileParams | undefined,
+): PiRenderers {
+  const job = name === "memory_job_status";
   return {
     renderCall: (args: unknown, theme: StatusTheme, context?: RenderOptions) =>
       new Text(
         renderStatusLine(
           describeToolCall(
-            memoryToolMeta[name].label,
-            scopedCallArguments(name, args as object, scope),
-            { state: context, symbol: MEMORY_TOOL_SYMBOLS[name] },
+            job ? "Memory job" : memoryToolMeta[name].label,
+            job ? args : scopedCallArguments(name, args as object, scope),
+            { state: context, symbol: job ? undefined : MEMORY_TOOL_SYMBOLS[name] },
           ),
           theme,
         ),
@@ -187,16 +192,20 @@ export default function memoryExtension(pi: ExtensionAPI) {
     };
     ingestEveryTurns(pi, createIngestHooks({ routes, every, configPath: memoryConfigPath() }));
   }
-  const tools = createMemoryTools({
+  const shared = createMemoryTools({
     scope,
     fields,
     repository: hostRepository,
     writeSession: (host) => hostSessionId("pi", host),
   });
+  const tools = withMemoryJobs(shared, "pi");
   registerPiTools(pi, tools, {
     prepareArguments: { memory_get: singleIdAsList },
     renderers: Object.fromEntries(
-      tools.map((tool) => [tool.name, renderers(tool.name as MemoryToolName, scope)]),
+      tools.map(({ name }) => [
+        name,
+        renderers(name as MemoryToolName | "memory_job_status", scope),
+      ]),
     ),
   });
 }

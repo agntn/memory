@@ -10,6 +10,7 @@ import { hostMemoryFields } from "../shared/memory-fields.ts";
 import { createIngestHooks, type IngestHooks } from "../shared/memory-ingest-hooks.ts";
 import type { RouteHost } from "../shared/memory-ingest-routes.ts";
 import type { TurnContext } from "../shared/memory-ingest-turns.ts";
+import { withMemoryJobs } from "../shared/memory-jobs.ts";
 import { hostRepository } from "../shared/memory-project-scope.ts";
 import {
   configuredExtensionScope,
@@ -73,15 +74,19 @@ function resultLine(result: RenderedToolResult, options: RenderOptions, theme: S
  * @param scope - Namespace and profile the host defaults to, if any.
  * @returns {OmpRenderers} Call and result renderers for the tool.
  */
-function renderers(name: MemoryToolName, scope: ProfileParams | undefined): OmpRenderers {
+function renderers(
+  name: MemoryToolName | "memory_job_status",
+  scope: ProfileParams | undefined,
+): OmpRenderers {
+  const job = name === "memory_job_status";
   return {
     renderCall: (args: unknown, options: RenderOptions, theme: StatusTheme) =>
       rows(
         renderStatusLine(
           describeToolCall(
-            memoryToolMeta[name].label,
-            scopedCallArguments(name, args as object, scope),
-            { state: options, symbol: MEMORY_TOOL_SYMBOLS[name] },
+            job ? "Memory job" : memoryToolMeta[name].label,
+            job ? args : scopedCallArguments(name, args as object, scope),
+            { state: options, symbol: job ? undefined : MEMORY_TOOL_SYMBOLS[name] },
           ),
           theme,
         ),
@@ -234,15 +239,19 @@ export default function memoryExtension(omp: ExtensionAPI) {
     const create = () => createIngestHooks({ routes, every, configPath: memoryConfigPath() });
     ingestEveryTurns(omp, createSessionIngests(create));
   }
-  const tools = createMemoryTools({
+  const shared = createMemoryTools({
     scope,
     fields: hostMemoryFields("omp"),
     repository: hostRepository,
     writeSession: (host) => hostSessionId("omp", host),
   });
+  const tools = withMemoryJobs(shared, "omp");
   registerOmpTools(omp, tools, {
     renderers: Object.fromEntries(
-      tools.map((tool) => [tool.name, renderers(tool.name as MemoryToolName, scope)]),
+      tools.map(({ name }) => [
+        name,
+        renderers(name as MemoryToolName | "memory_job_status", scope),
+      ]),
     ),
   });
 }
