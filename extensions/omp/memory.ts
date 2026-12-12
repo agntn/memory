@@ -10,6 +10,7 @@ import { hostMemoryFields } from "../shared/memory-fields.ts";
 import { createIngestHooks, type IngestHooks } from "../shared/memory-ingest-hooks.ts";
 import type { RouteHost } from "../shared/memory-ingest-routes.ts";
 import type { TurnContext } from "../shared/memory-ingest-turns.ts";
+import { withMemoryJobs } from "../shared/memory-jobs.ts";
 import { hostRepository } from "../shared/memory-project-scope.ts";
 import {
   configuredExtensionScope,
@@ -240,7 +241,7 @@ export default function memoryExtension(omp: ExtensionAPI) {
     repository: hostRepository,
     writeSession: (host) => hostSessionId("omp", host),
   });
-  registerOmpTools(omp, tools, {
+  registerOmpTools(omp, withMemoryJobs(tools, "omp"), {
     renderers: Object.fromEntries(
       tools.map((tool) => [tool.name, renderers(tool.name as MemoryToolName, scope)]),
     ),

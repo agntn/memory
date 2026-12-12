@@ -128,7 +128,11 @@ async function registerPacked(extensionPath, api) {
       tools.set(tool.name, tool);
     },
   });
-  assert.deepEqual([...tools.keys()], expectedToolNames, `wrong tool set in ${extensionPath}`);
+  assert.deepEqual(
+    [...tools.keys()],
+    [...expectedToolNames, "memory_job_status"],
+    `wrong tool set in ${extensionPath}`,
+  );
   return tools;
 }
 
@@ -335,7 +339,7 @@ try {
   assert.match(requests.at(-1).url, /\/namespaces\/packed\/profiles\/app\/recall$/);
 
   console.log(
-    `Packed entries served ${expectedToolNames.length} tools each on Pi, OMP, MCP and the AI SDK, and HTTP answered, against the stubbed API`,
+    `Packed entries served ${expectedToolNames.length} shared tools plus job status on Pi and OMP, and HTTP answered, against the stubbed API`,
   );
 } finally {
   await rm(temporaryRoot, { recursive: true, force: true });

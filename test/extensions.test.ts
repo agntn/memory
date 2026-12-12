@@ -10,6 +10,7 @@ import piMemoryExtension from "../extensions/pi/memory.ts";
 import ompMemoryExtension from "../extensions/omp/memory.ts";
 import { drawnText, painted, type RegisteredTool } from "./extensions.types.ts";
 import { memoryToolExecutors, memoryToolProgress } from "../extensions/shared/memory-tools.ts";
+import type { MemoryToolResult } from "../extensions/shared/memory-tools.types.ts";
 
 /** Keep the rendered string so a test can read what Pi would print. */
 vi.mock("@earendil-works/pi-tui", () => ({
@@ -43,6 +44,7 @@ const expectedNames = [
   "memory_session_delete",
   "memory_migrate",
   "memory_profile_delete",
+  "memory_job_status",
 ];
 
 function sharedListLimit(parameters: RegisteredTool["parameters"] | undefined): number | undefined {
@@ -88,7 +90,9 @@ describe("memory extensions", () => {
     expect(tools.map((tool) => tool.name)).toEqual(expectedNames);
     expect(listLimit(tools)).toBe(100);
     expect(
-      tools.filter((tool) => tool.name !== "memory_namespace_list").every(requiresNamespace),
+      tools
+        .filter(({ name }) => name !== "memory_namespace_list" && name !== "memory_job_status")
+        .every(requiresNamespace),
     ).toBe(true);
     expect(requiresNamespace(tools[0]!)).toBe(false);
   });
@@ -148,7 +152,9 @@ describe("memory extensions", () => {
     expect(tools.map((tool) => tool.name)).toEqual(expectedNames);
     expect(listLimit(tools)).toBe(100);
     expect(
-      tools.filter((tool) => tool.name !== "memory_namespace_list").every(requiresNamespace),
+      tools
+        .filter(({ name }) => name !== "memory_namespace_list" && name !== "memory_job_status")
+        .every(requiresNamespace),
     ).toBe(true);
     expect(requiresNamespace(tools[0]!)).toBe(false);
     expect(tools.map((tool) => tool.approval)).toEqual([
@@ -170,8 +176,60 @@ describe("memory extensions", () => {
       "write",
       "write",
       "write",
+      "read",
     ]);
   });
+
+  for (const [harness, register] of [
+    ["Pi", piTools],
+    ["OMP", ompTools],
+  ] as const) {
+    it(`${harness} returns before storage and keeps the receipt in the calling session`, async () => {
+      vi.useFakeTimers();
+      const tools = register();
+      const write = Promise.withResolvers<MemoryToolResult>();
+      const remember = vi.spyOn(memoryToolExecutors, "remember").mockReturnValue(write.promise);
+      const call = jobCaller(tools, "a");
+      const input = { namespace: "test", profile: "agent", content: "a fact", background: true };
+      const { jobId } = (await call("memory_remember", input)).details!;
+      expect((await call("memory_job_status", { jobId })).details).toEqual({
+        jobId,
+        status: "pending",
+      });
+      const receipt = {
+        content: [{ type: "text" as const, text: "Stored" }],
+        details: { id: "m" },
+      };
+      write.resolve(receipt);
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(jobCaller(tools, "b")("memory_job_status", { jobId })).rejects.toThrow(
+        "No such job",
+      );
+      await expect(call("memory_job_status", { jobId })).resolves.toMatchObject(receipt);
+      expect(remember).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      await expect(call("memory_job_status", { jobId })).rejects.toThrow("No such job");
+    });
+
+    it(`${harness} keeps both ids when a background supersession fails`, async () => {
+      const call = jobCaller(register(), "a");
+      const failure = "Stored replacement new-id for old-id. Nothing was deleted.";
+      vi.spyOn(memoryToolExecutors, "supersede").mockRejectedValue(new Error(failure));
+      const { jobId } = (
+        await call("memory_supersede", {
+          namespace: "test",
+          profile: "agent",
+          oldMemoryId: "old-id",
+          content: "a correction",
+          query: "what changed?",
+          background: true,
+        })
+      ).details!;
+      await vi.waitFor(async () => {
+        await expect(call("memory_job_status", { jobId })).rejects.toThrow(failure);
+      });
+    });
+  }
 
   it("binds Pi operational tools to the canonical scope and session", async () => {
     vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
@@ -658,6 +716,16 @@ describe("memory extensions", () => {
     ]);
   });
 });
+
+function jobCaller(tools: RegisteredTool[], session: string) {
+  const host = { cwd: "/workspace", sessionManager: { getSessionId: () => session } };
+  return (name: string, input: object) => {
+    const registered = tool(tools, name) as RegisteredTool & {
+      execute(...args: unknown[]): Promise<AgentToolResult<{ jobId: string }>>;
+    };
+    return registered.execute("call", input, undefined, undefined, host);
+  };
+}
 
 function piTools(): RegisteredTool[] {
   const tools: RegisteredTool[] = [];

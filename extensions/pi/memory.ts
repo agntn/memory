@@ -12,6 +12,7 @@ import { hostRepository } from "../shared/memory-project-scope.ts";
 import type { RouteHost } from "../shared/memory-ingest-routes.ts";
 import { createIngestHooks, type IngestHooks } from "../shared/memory-ingest-hooks.ts";
 import { messageText, type TurnContext } from "../shared/memory-ingest-turns.ts";
+import { withMemoryJobs } from "../shared/memory-jobs.ts";
 import { openBotDatabasePath } from "../shared/memory-openbot.ts";
 import {
   configuredExtensionScope,
@@ -193,7 +194,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
     repository: hostRepository,
     writeSession: (host) => hostSessionId("pi", host),
   });
-  registerPiTools(pi, tools, {
+  registerPiTools(pi, withMemoryJobs(tools, "pi"), {
     prepareArguments: { memory_get: singleIdAsList },
     renderers: Object.fromEntries(
       tools.map((tool) => [tool.name, renderers(tool.name as MemoryToolName, scope)]),

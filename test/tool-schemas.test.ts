@@ -175,11 +175,34 @@ describe("tool schemas", () => {
     expect(version).toBe(packageJson.version);
   });
 
-  it("hands OMP the shared schema of every tool unchanged", () => {
+  it("adds only job status and an optional background flag to the shared schemas", () => {
     const ompParameters = ompToolParameters();
-    expect([...ompParameters.keys()]).toEqual(Object.keys(sharedToolSchemas));
+    expect([...ompParameters.keys()]).toEqual([
+      ...Object.keys(sharedToolSchemas),
+      "memory_job_status",
+    ]);
+    expect(ompParameters.get("memory_job_status")).toMatchObject({
+      required: ["jobId"],
+      additionalProperties: false,
+    });
+    const jobs = [
+      "memory_remember",
+      "memory_supersede",
+      "memory_supersession_resume",
+      "memory_recall_wait",
+    ];
     for (const [name, schema] of Object.entries(sharedToolSchemas)) {
-      expect(ompParameters.get(name), name).toEqual(schema);
+      const original = schema as JsonSchemaValue;
+      const expected = jobs.includes(name)
+        ? {
+            ...original,
+            properties: {
+              ...original.properties,
+              background: expect.objectContaining({ type: "boolean" }),
+            },
+          }
+        : original;
+      expect(ompParameters.get(name), name).toEqual(expected);
     }
   });
 

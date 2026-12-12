@@ -94,6 +94,10 @@ From the checkout, configure an MCP client with:
 
 Run the command from the checkout so `pnpm` can find the package. Pi and OMP don't load `.env`. Without these variables, both check `~/.config/agntn/memory.json`, or the same path under `XDG_CONFIG_HOME`. One file, two harnesses. If you kept settings in `~/.pi/agent/agntn/memory.json`, move the file there. Pi doesn't read the old path anymore, and a missing file gives no error.
 
+Got other work to do while recall catches up? Pass `background: true` to `memory_remember`, `memory_supersede`, `memory_supersession_resume` or `memory_recall_wait` in Pi or OMP.
+
+You get a `jobId`, not a memory ID. Give it to `memory_job_status` in the same session for the result or error. Check before you quit. Jobs live in the extension, and results expire 15 minutes after the call finishes.
+
 Pi and OMP also ingest the conversation on their own, no tool call needed. OMP doesn't have to wait for the model to remember anymore. Every tenth turn, what you and the model wrote since the last batch goes to `memory_ingest` under the session ID. Both count a turn as one model response with its tool calls.
 
 Thinking, tool calls and tool results stay out, and whatever's left when the session ends goes in one last batch.
