@@ -211,6 +211,39 @@ describe("memory extensions", () => {
       await expect(call("memory_job_status", { jobId })).rejects.toThrow("No such job");
     });
 
+    it(`${harness} stops a background recall wait when the host aborts`, async () => {
+      const tools = register();
+      const controller = new AbortController();
+      const wait = vi
+        .spyOn(memoryToolExecutors, "waitForRecall")
+        .mockImplementation(async (_params, { signal } = {}) => {
+          const aborted = Promise.withResolvers<void>();
+          signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+          await aborted.promise;
+          throw new Error("Recall cancelled");
+        });
+      const { jobId } = (
+        await jobCaller(
+          tools,
+          "a",
+          controller.signal,
+        )("memory_recall_wait", {
+          namespace: "test",
+          profile: "agent",
+          memoryId: "mem-1",
+          query: "a fact",
+          background: true,
+        })
+      ).details!;
+      await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce());
+      controller.abort();
+      await vi.waitFor(async () => {
+        await expect(jobCaller(tools, "a")("memory_job_status", { jobId })).rejects.toThrow(
+          "Recall cancelled",
+        );
+      });
+    });
+
     it(`${harness} keeps both ids when a background supersession fails`, async () => {
       const call = jobCaller(register(), "a");
       const failure = "Stored replacement new-id for old-id. Nothing was deleted.";
@@ -717,13 +750,13 @@ describe("memory extensions", () => {
   });
 });
 
-function jobCaller(tools: RegisteredTool[], session: string) {
+function jobCaller(tools: RegisteredTool[], session: string, signal?: AbortSignal) {
   const host = { cwd: "/workspace", sessionManager: { getSessionId: () => session } };
   return (name: string, input: object) => {
     const registered = tool(tools, name) as RegisteredTool & {
       execute(...args: unknown[]): Promise<AgentToolResult<{ jobId: string }>>;
     };
-    return registered.execute("call", input, undefined, undefined, host);
+    return registered.execute("call", input, signal, undefined, host);
   };
 }
 
@@ -756,6 +789,21 @@ function tool(tools: RegisteredTool[], name: string): RegisteredTool {
 }
 
 describe("memory tool renderers", () => {
+  it("shows a job id without the default profile in Pi and OMP", () => {
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "default");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "agent");
+    const args = { jobId: "job-42" };
+    for (const rendered of [
+      tool(piTools(), "memory_job_status").renderCall!(args, painted, {}),
+      tool(ompTools(), "memory_job_status").renderCall!(args, {}, painted),
+    ]) {
+      const text = drawnText(rendered);
+      expect(text).toContain("Memory job");
+      expect(text).toContain("job-42");
+      expect(text).not.toContain("default/agent");
+    }
+  });
+
   it("renders a Pi call line with Pi's argument order", () => {
     vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     const recall = tool(piTools(), "memory_recall");

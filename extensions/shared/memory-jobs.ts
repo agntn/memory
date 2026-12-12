@@ -72,7 +72,7 @@ export function withMemoryJobs(
         const job: Job = { session: sessionOf(context.host) };
         if (jobs.size >= 64) throw new Error("Too many memory jobs. Omit background to wait here.");
         const jobId = crypto.randomUUID();
-        const work = tool.execute(input, { host: context.host });
+        const work = tool.execute(input, { host: context.host, signal: context.signal });
         jobs.set(jobId, job);
         void Promise.resolve(work)
           .then(
