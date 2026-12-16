@@ -144,6 +144,8 @@ Ingest strikes private keys, seed phrases and API tokens from messages before th
 
 The variables set the default: omit both namespace and profile to use `default/agent`. Half a pair is no pair at all: pass both to read or write another profile, or the call is refused.
 
+MCP clients can share a process without sharing a default. Import `createMcpServer` from `@agntn/memory/mcp` and pass each client's pair, as in `createMcpServer({ namespace: "team", profile: "notes" })`.
+
 Writes keep the host's session ID wherever they go, and the model can't pass `sessionId` as an argument. A default should be a starting point, not a fence.
 
 Give `memory_remember` up to four `copies` and one call stores the same content and session in each profile. Pasting the same finding twice can finally retire. The main record lands first, but the writes aren't atomic. If a copy fails, the error shows what landed and which profiles still need a retry.
