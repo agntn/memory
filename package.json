@@ -1,6 +1,6 @@
 {
   "name": "@agntn/memory",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Unified interface for agent memory systems.",
   "keywords": [
     "agents",
