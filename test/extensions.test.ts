@@ -180,6 +180,55 @@ describe("memory extensions", () => {
     ]);
   });
 
+  it.each([false, true])(
+    "OMP keeps Bash and job cancellation separate (cancel: %s)",
+    async (cancel) => {
+      const tools = ompTools();
+      const bash = new AbortController();
+      const job = new AbortController();
+      const finish = Promise.withResolvers<void>();
+      const receipt = {
+        content: [{ type: "text" as const, text: "Found" }],
+        details: { found: true },
+      };
+      vi.spyOn(memoryToolExecutors, "waitForRecall").mockImplementation(
+        async (_params, { signal } = {}) => {
+          await finish.promise;
+          signal?.throwIfAborted();
+          return receipt;
+        },
+      );
+      let completion: Promise<string> | undefined;
+      const call = jobCaller(tools, "a", {
+        signal: bash.signal,
+        startAsyncJob(_label: string, run: (context: { signal: AbortSignal }) => Promise<string>) {
+          completion = run({ signal: job.signal });
+          return "recall";
+        },
+      });
+      const pending = await call("memory_recall_wait", {
+        namespace: "test",
+        profile: "agent",
+        memoryId: "mem-1",
+        query: "a fact",
+        background: true,
+      });
+      expect(pending.content[0]).toMatchObject({ text: expect.stringContaining("OMP job recall") });
+      const { jobId } = pending.details!;
+      bash.abort(new Error("Bash exited"));
+      if (cancel) job.abort(new Error("Job cancelled"));
+      finish.resolve();
+      const status = () => jobCaller(tools, "a")("memory_job_status", { jobId });
+      if (cancel) {
+        await expect(completion).rejects.toThrow("Job cancelled");
+        await expect(status()).rejects.toThrow("Job cancelled");
+      } else {
+        await expect(completion).resolves.toContain(jobId);
+        await expect(status()).resolves.toMatchObject(receipt);
+      }
+    },
+  );
+
   for (const [harness, register] of [
     ["Pi", piTools],
     ["OMP", ompTools],
@@ -223,11 +272,7 @@ describe("memory extensions", () => {
           throw new Error("Recall cancelled");
         });
       const { jobId } = (
-        await jobCaller(
-          tools,
-          "a",
-          controller.signal,
-        )("memory_recall_wait", {
+        await jobCaller(tools, "a", { signal: controller.signal })("memory_recall_wait", {
           namespace: "test",
           profile: "agent",
           memoryId: "mem-1",
@@ -750,8 +795,12 @@ describe("memory extensions", () => {
   });
 });
 
-function jobCaller(tools: RegisteredTool[], session: string, signal?: AbortSignal) {
-  const host = { cwd: "/workspace", sessionManager: { getSessionId: () => session } };
+function jobCaller(
+  tools: RegisteredTool[],
+  session: string,
+  { signal, ...extra }: { signal?: AbortSignal; startAsyncJob?: unknown } = {},
+) {
+  const host = { cwd: "/workspace", sessionManager: { getSessionId: () => session }, ...extra };
   return (name: string, input: object) => {
     const registered = tool(tools, name) as RegisteredTool & {
       execute(...args: unknown[]): Promise<AgentToolResult<{ jobId: string }>>;
