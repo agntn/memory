@@ -10,21 +10,32 @@ const operations = {
 
 interface Job {
   readonly session: string;
+  ompJobId?: string;
   outcome?: { result: ToolResult } | { error: unknown };
+}
+
+/** OMP can own the job beyond the Bash call. */
+interface OmpJobHost {
+  startAsyncJob?(
+    label: string,
+    run: (job: { readonly signal: AbortSignal }) => Promise<string>,
+  ): string;
 }
 
 /**
  * A job id isn't a receipt for a write.
  *
  * @param jobId - Key for the status call.
+ * @param ompJobId - OMP's handle for cancellation.
  * @returns {ToolResult} The pending notice.
  */
-function pending(jobId: string): ToolResult {
+function pending(jobId: string, ompJobId?: string): ToolResult {
+  const cancel = ompJobId ? ` To cancel, stop OMP job ${ompJobId}.` : "";
   return {
     content: [
       {
         type: "text",
-        text: `Pending. Check memory_job_status with jobId ${jobId} in this session before relying on the result. Don't repeat the call.`,
+        text: `Pending. Check memory_job_status with jobId ${jobId} in this session before relying on the result. Don't repeat the call.${cancel}`,
       },
     ],
     details: { jobId, status: "pending" },
@@ -72,19 +83,32 @@ export function withMemoryJobs(
         const job: Job = { session: sessionOf(context.host) };
         if (jobs.size >= 64) throw new Error("Too many memory jobs. Omit background to wait here.");
         const jobId = crypto.randomUUID();
-        const work = tool.execute(input, { host: context.host, signal: context.signal });
+        const run = async (signal?: AbortSignal) => {
+          try {
+            const result = await tool.execute(input, { host: context.host, signal });
+            job.outcome = { result };
+          } catch (error) {
+            job.outcome = { error };
+          } finally {
+            const expiry = setTimeout(() => {
+              jobs.delete(jobId);
+            }, 15 * 60_000);
+            expiry.unref();
+          }
+          return job.outcome;
+        };
+        const omp = harness === "omp" ? (context.host as OmpJobHost) : undefined;
+        if (omp?.startAsyncJob) {
+          job.ompJobId = omp.startAsyncJob(tool.name, async ({ signal }) => {
+            const outcome = await run(signal);
+            if ("error" in outcome) throw outcome.error;
+            return `Check memory_job_status with jobId ${jobId} for the result.`;
+          });
+        } else {
+          void run(context.signal);
+        }
         jobs.set(jobId, job);
-        void Promise.resolve(work)
-          .then(
-            (result) => {
-              job.outcome = { result };
-            },
-            (error: unknown) => {
-              job.outcome = { error };
-            },
-          )
-          .finally(() => setTimeout(() => jobs.delete(jobId), 15 * 60_000).unref());
-        return pending(jobId);
+        return pending(jobId, job.ompJobId);
       },
     });
   }
@@ -106,7 +130,7 @@ export function withMemoryJobs(
       if (!job || job.session !== sessionOf(context.host)) {
         throw new Error("No such job in this session. Check what was stored before retrying.");
       }
-      if (!job.outcome) return pending(jobId);
+      if (!job.outcome) return pending(jobId, job.ompJobId);
       if ("error" in job.outcome) throw job.outcome.error;
       return job.outcome.result;
     },
