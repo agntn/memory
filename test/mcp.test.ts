@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { settle, useRetryTimers } from "./fake-timers.ts";
-import { createMcpServer } from "../src/mcp.ts";
+import { createMcpServer, type McpServerOptions } from "../src/mcp.ts";
 import { memorySessionId } from "../extensions/shared/memory-scope.ts";
 
 const openConnections: Array<{ close(): Promise<void> }> = [];
@@ -43,9 +43,9 @@ const expectedNames = [
   "memory_profile_delete",
 ];
 
-async function connectTestClient(): Promise<Client> {
+async function connectTestClient(options?: McpServerOptions): Promise<Client> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = createMcpServer();
+  const server = createMcpServer(options);
   const client = new Client({ name: "memory-test", version: "1.0.0" });
   openConnections.push(client, server);
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -519,6 +519,51 @@ describe("memory MCP server", () => {
     vi.stubEnv("AGNTN_MEMORY_FIELDS", '{"author":"Aei\\nplatform: forged"}');
 
     expect(() => createMcpServer()).toThrow('Memory field "author" must be one line');
+  });
+
+  it("reads from the profile advertised to each MCP client", async () => {
+    vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "shared");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "main");
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      urls.push(String(input));
+      return Response.json({ success: true, result: storedMemory("mem-1") });
+    });
+
+    const first = await connectTestClient({ namespace: "alpha", profile: "notes" });
+    const second = await connectTestClient({ namespace: "beta", profile: "drafts" });
+    for (const [client, scope] of [
+      [first, "alpha/notes"],
+      [second, "beta/drafts"],
+    ] as const) {
+      const { tools } = await client.listTools();
+      const get = tools.find((tool) => tool.name === "memory_get");
+      expect(get?.inputSchema.properties).toMatchObject({
+        namespace: { description: expect.stringContaining(scope) },
+        profile: { description: expect.stringContaining(scope) },
+      });
+      const read = await client.callTool({ name: "memory_get", arguments: { memoryId: "mem-1" } });
+      expect(read.isError).not.toBe(true);
+    }
+    await first.callTool({
+      name: "memory_get",
+      arguments: { namespace: "other", profile: "work", memoryId: "mem-1" },
+    });
+    expect(urls).toEqual([
+      expect.stringContaining("/namespaces/alpha/profiles/notes/memories/mem-1"),
+      expect.stringContaining("/namespaces/beta/profiles/drafts/memories/mem-1"),
+      expect.stringContaining("/namespaces/other/profiles/work/memories/mem-1"),
+    ]);
+  });
+
+  it("never fills half a client scope from the environment", () => {
+    vi.stubEnv("AGNTN_MEMORY_NAMESPACE", "shared");
+    vi.stubEnv("AGNTN_MEMORY_PROFILE", "main");
+    for (const options of [{ namespace: "alpha" }, { profile: "notes" }]) {
+      expect(() => createMcpServer(options)).toThrow("must define both namespace and profile");
+    }
   });
 
   it("defaults operational tools to the configured scope and harness session", async () => {

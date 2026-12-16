@@ -25,7 +25,7 @@ export const DEFAULT_INGEST_TURNS = 10;
 const memoryNamePattern = new RegExp(MEMORY_NAME_PATTERN);
 
 function validateMemoryName(name: string, label: string, maxLength: number): string {
-  if (name.length > maxLength || !memoryNamePattern.test(name)) {
+  if (typeof name !== "string" || name.length > maxLength || !memoryNamePattern.test(name)) {
     throw new Error(
       `${label} must match ${MEMORY_NAME_PATTERN} and be at most ${maxLength} characters`,
     );

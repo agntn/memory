@@ -10,13 +10,18 @@ import {
   grokMemorySessionId,
   mcpClientSession,
   memorySessionId,
+  validateMemoryScope,
 } from "../extensions/shared/memory-scope.ts";
 import { version } from "./version.ts";
 
-/** How one MCP server binds the place it runs in. */
+/** Defaults for one MCP client. */
 export interface McpServerOptions {
   /** Directory whose git remote names `repository`. Leave it out on a shared host. */
   readonly cwd?: string;
+  /** Set both names to override the process defaults. */
+  readonly namespace?: string;
+  /** Calls can still name another profile and namespace. */
+  readonly profile?: string;
 }
 
 /**
@@ -34,19 +39,23 @@ function clientSessionId(host: unknown, cwd: string | undefined): string | undef
 }
 
 /**
- * The MCP server over the memory tools, scoped by env, tagging writes with the client's session.
+ * Create a separate server for each client's tool schemas.
  * Minus `output`: Claude Code and Codex would show `structuredContent` instead of the text.
  *
- * @param options - The working directory of the harness that started the server, if it has one.
+ * @param options - The client's directory and default scope.
  * @returns {Server} An unconnected MCP server; the caller owns its transport and lifecycle.
- * @throws {Error} When the scope variables are half set or invalid, or the fields variable is malformed.
+ * @throws {Error} For an incomplete or invalid scope or malformed fields.
  */
 export function createMcpServer(options: McpServerOptions = {}): Server {
-  const { cwd } = options;
+  const { cwd, namespace, profile } = options;
+  const scope =
+    namespace === undefined && profile === undefined
+      ? configuredMemoryScope()
+      : validateMemoryScope(namespace, profile, "Memory MCP server options");
   return createToolServer(
     { name: "memory", version },
     createMemoryTools({
-      scope: configuredMemoryScope(),
+      scope,
       fields: hostMemoryFields(detectedMemoryHarness()),
       ...(cwd === undefined ? {} : { repository: () => projectRepository(cwd) }),
       harness: (host) => mcpClientSession(host)?.harness,
