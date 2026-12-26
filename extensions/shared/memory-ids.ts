@@ -1,5 +1,5 @@
 /** Crockford base32 as a ULID spells it: digits and uppercase letters without I, L, O and U. */
-const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+export const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /** No memory predates the service, so a time part before this names something else. */
 export const EARLIEST_MEMORY_MS = Date.UTC(2025, 0, 1);
