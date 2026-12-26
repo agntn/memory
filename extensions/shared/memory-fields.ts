@@ -1,7 +1,9 @@
 import { ToolInputError } from "@agntn/tools";
+import { ULID_PATTERN } from "./memory-ids.ts";
 import {
   MAX_TOOL_MEMORY_CONTENT_CHARACTERS,
   MEMORY_FIELD_KEY_PATTERN,
+  MEMORY_NAME_PATTERN,
 } from "./memory-tool-contract.ts";
 
 export const MEMORY_FIELDS_ENV = "AGNTN_MEMORY_FIELDS";
@@ -18,7 +20,8 @@ const stampedBlockPattern = new RegExp(
   "u",
 );
 /* The line copySource ends a copy with, which a retried copy carries after the fields. */
-const copySourceSuffix = /\n\nCopied from memory "[^"\n]*" in [a-z0-9-]+\/[a-z0-9-]+\.$/u;
+const copySourceSuffix = /\n\nCopied from memory "([^"\n]*)" in ([a-z0-9-]+)\/([a-z0-9-]+)\.$/u;
+const memoryName = new RegExp(MEMORY_NAME_PATTERN, "u");
 
 /**
  * Check one field, so a stamped line always reads back as the same key and value.
@@ -83,21 +86,34 @@ export function configuredMemoryFields(
   return parseMemoryFields(value, MEMORY_FIELDS_ENV);
 }
 
+function matchesBody(stored: string, content: string): boolean {
+  if (stored === content) return true;
+  if (!stored.startsWith(`${content}\n`)) return false;
+  return stampedBlockPattern.test(stored.slice(content.length + 1));
+}
+
 /**
- * Whether stored content is the given content, bare or with fields stamped before any copy line.
+ * Resume can leave out the copy source. A source it names has to match.
  *
  * @param stored - Content the service holds.
  * @param content - Content the caller expects.
- * @returns {boolean} True for the exact text, or for it followed by a blank line and field lines.
+ * @returns {boolean} Whether the text matches apart from stamped fields and an omitted source.
  */
 export function isStampedContent(stored: string, content: string): boolean {
-  if (stored === content) return true;
-  const line = copySourceSuffix.exec(content)?.[0];
-  if (line !== undefined && stored.endsWith(line)) {
-    return isStampedContent(stored.slice(0, -line.length), content.slice(0, -line.length));
+  if (matchesBody(stored, content)) return true;
+  const source = copySourceSuffix.exec(stored);
+  if (!source) return false;
+  const expected = copySourceSuffix.exec(content);
+  if (expected) {
+    if (expected[0] !== source[0]) return false;
+  } else if (
+    !ULID_PATTERN.test(source[1]!) ||
+    !memoryName.test(source[2]!) ||
+    !memoryName.test(source[3]!)
+  ) {
+    return false;
   }
-  if (!stored.startsWith(`${content}\n`)) return false;
-  return stampedBlockPattern.test(stored.slice(content.length + 1));
+  return matchesBody(stored.slice(0, source.index), content.slice(0, expected?.index));
 }
 
 /** The harness that writes, and the app running it when there is one, like OpenBot over Pi. */

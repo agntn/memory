@@ -138,6 +138,11 @@ describe("memory fields", () => {
   it.each([
     ["another host's fields", "New note.\n\nharness: pi\nauthor: Aei"],
     ["no fields from before they were set", "New note."],
+    ["a copy source alone", `New note.\n\nCopied from memory "${oldId}" in research/project.`],
+    [
+      "fields and a copy source",
+      `New note.\n\nharness: pi\nauthor: Aei\n\nCopied from memory "${oldId}" in research/project.`,
+    ],
   ])("resumes a replacement stored with %s", async (_label, storedContent) => {
     const { run, stored } = boundTools({ harness: "claude" });
     stored.push({ id: "01M7CCCCCCCCCCCCCCCCCCCCCC", content: storedContent });
@@ -169,15 +174,37 @@ describe("memory fields", () => {
     expect(resumed.text).toContain("Resumed supersession");
   });
 
-  it("refuses to resume a replacement whose extra text is not field lines", async () => {
+  it.each([
+    ["extra prose", "New note.\n\nSomething else.", "New note."],
+    [
+      "a malformed source id",
+      'New note.\n\nCopied from memory "" in research/project.',
+      "New note.",
+    ],
+    [
+      "a malformed source profile",
+      `New note.\n\nCopied from memory "${oldId}" in research/-project.`,
+      "New note.",
+    ],
+    [
+      "a different source",
+      `New note.\n\nCopied from memory "${oldId}" in research/project.`,
+      `New note.\n\nCopied from memory "${oldId}" in research/other.`,
+    ],
+    [
+      "extra prose before the source",
+      `New note.\n\nSomething else.\n\nCopied from memory "${oldId}" in research/project.`,
+      "New note.",
+    ],
+  ])("refuses to resume a replacement with %s", async (_label, storedContent, content) => {
     const { run, stored } = boundTools({ harness: "claude" });
-    stored.push({ id: "01M7CCCCCCCCCCCCCCCCCCCCCC", content: "New note.\n\nSomething else." });
+    stored.push({ id: "01M7CCCCCCCCCCCCCCCCCCCCCC", content: storedContent });
 
     await expect(
       run("memory_supersession_resume", {
         oldMemoryId: oldId,
         replacementMemoryId: "01M7CCCCCCCCCCCCCCCCCCCCCC",
-        content: "New note.",
+        content,
         query: "note",
         timeoutSeconds: 1,
       }),

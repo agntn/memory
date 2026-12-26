@@ -255,7 +255,7 @@ export const memoryFieldDescriptions = {
   supersedeReplacementMemoryId:
     "Exact id of the replacement already stored by a failed memory_supersede call.",
   replacementContent:
-    "Exact content the existing replacement must carry before the old memory can be deleted. Field lines stamped after it may follow.",
+    "Exact replacement text. Stamped fields and the copySource line can be left out. A supplied source must match.",
   recallVisibilityQuery:
     "The exact natural-language query the caller will use to retrieve this memory, in English like any recall query.",
   recallVisibilityTimeout: `Maximum seconds to poll before returning a timeout. Defaults to ${DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS}. The host may cancel earlier, and the check never writes or deletes memory.`,
