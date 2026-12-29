@@ -14,7 +14,13 @@ What a run against the live Cloudflare Agent Memory API did. Keep the date where
 - A memory listing pages by id from the oldest memory up, takes no order, and its cursor is the last id of the page.
 - Any 26-character id works as a cursor, even one spelled from an instant with a zero random part. The page starts right after it. Measured 2026-11-20.
 - An unknown memory id returns 500, not a 404, with code 10000 and the same `You may contact support with the following Cf-Ray request id` text a passing server failure carries, so the answer alone does not tell the two apart. Measured 2026-10-05. An unknown namespace name returns a real 404 from its own endpoint and from its profile listing.
+- A listing takes a session and such a cursor together. Measured 2026-12-29 on one session in each of three profiles.
 - A summary always covers the whole profile, and its `sessionId` only picks the session named on its `Current session` line.
+
+## Failed writes
+
+- A `remember` that fails may have stored its record anyway. Of 50 failed writes in local session logs, 45 with a 500 and 5 without a whole answer, 5 had. Records deleted or superseded since don't show, so that's a floor. Measured 2026-12-29.
+- Each of those 5 records was older than the error, by 112 to 271 ms under a 500 and by three minutes where the connection dropped. The later ones came from sessions that had sent the same content again. So one listing after the error usually settles it.
 
 ## Refusals
 

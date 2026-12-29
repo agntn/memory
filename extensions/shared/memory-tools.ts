@@ -23,7 +23,7 @@ import {
 } from "./memory-relations.ts";
 import { validateMemoryScope } from "./memory-scope.ts";
 import { configuredRedactionShapes, loadRedactor } from "./redaction.ts";
-import { byteChunks } from "./memory-ingest-turns.ts";
+import { byteChunks, mayHaveLanded } from "./memory-ingest-turns.ts";
 import { singleLineToolText, TOOL_TEXT_CONTROL_PATTERN } from "./terminal-text.ts";
 import { MAX_TOOL_ERROR_CHAIN_DEPTH, toolErrorMessage } from "./tool-errors.ts";
 import {
@@ -157,8 +157,17 @@ function credentialStep(error: unknown): string {
  */
 export function withCredentialStep(message: string, error: unknown): string {
   const step = credentialStep(error);
-  if (step === "" || message.includes(step)) return message;
-  return `${message}${/[.!?]$/.test(message) ? " " : ". "}${step}`;
+  return step === "" || message.includes(step) ? message : withSentence(message, step);
+}
+
+/**
+ * Append a sentence, ending the message first when it has no full stop.
+ * @param message - A failure as text.
+ * @param sentence - What comes after it.
+ * @returns {string} Both, as separate sentences.
+ */
+function withSentence(message: string, sentence: string): string {
+  return `${message}${/[.!?]$/.test(message) ? " " : ". "}${sentence}`;
 }
 
 function optionalString(value: string | undefined): string | undefined {
@@ -729,26 +738,26 @@ function recallTimeoutMilliseconds(params: RecallVisibilityParams): number {
   return (params.timeoutSeconds ?? DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS) * 1_000;
 }
 
-function abortError(signal: AbortSignal): unknown {
-  return signal.reason ?? new DOMException("The operation was aborted", "AbortError");
+function abortError(signal: AbortSignal | undefined): unknown {
+  return signal?.reason ?? new DOMException("The operation was aborted", "AbortError");
 }
 
 /* Wait without leaving a timer or abort listener behind. */
-function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
+function delay(milliseconds: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (signal.aborted) {
+    if (signal?.aborted === true) {
       reject(abortError(signal));
       return;
     }
     const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
+      signal?.removeEventListener("abort", onAbort);
       resolve();
     }, milliseconds);
     function onAbort(): void {
       clearTimeout(timer);
       reject(abortError(signal));
     }
-    signal.addEventListener("abort", onAbort, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -990,8 +999,8 @@ interface SupersessionStep {
   readonly done: string;
   /** Resume accepts field lines another host stamped; supersede checks the bytes it just wrote. */
   readonly contentMatches?: (stored: string, content: string) => boolean;
-  /** What the replacement's own write superseded, when asked. */
-  readonly superseded?: SupersessionReport;
+  /** What the replacement's write adds to the result. Resume writes nothing. */
+  readonly marks?: WriteMarks;
 }
 
 /**
@@ -1085,7 +1094,7 @@ async function completeSupersession(
     oldMemoryDeleted: !kept,
     newMemory: memory,
     ...visibility,
-    ...(step.superseded === undefined ? {} : { superseded: step.superseded }),
+    ...step.marks,
   };
   const outcome =
     visibility === undefined
@@ -1095,7 +1104,7 @@ async function completeSupersession(
     content: [
       {
         type: "text",
-        text: `${step.done} in ${memoryTarget(params)}${outcome} ${WRITTEN_CONTENT_NOTE}${step.superseded === undefined ? "" : SUPERSEDED_REPLACED_NOTE} ${SUMMARY_TRUST_NOTE}\n${json({ ...details, newMemory: writtenRecord(memory, params.content) })}`,
+        text: `${step.done} in ${memoryTarget(params)}${outcome} ${WRITTEN_CONTENT_NOTE}${landedNote([step.marks])}${step.marks?.superseded === undefined ? "" : SUPERSEDED_REPLACED_NOTE} ${SUMMARY_TRUST_NOTE}\n${json({ ...details, newMemory: writtenRecord(memory, params.content) })}`,
       },
     ],
     details,
@@ -1193,27 +1202,159 @@ async function supersededBy(
   }
 }
 
+/** What a write's result says beside the record. */
+interface WriteMarks {
+  /** The write came back as an error, and a listing found the record anyway. */
+  readonly landed?: true;
+  readonly superseded?: SupersessionReport;
+}
+
+/** One write and what its record must not be mistaken for. */
+interface MemoryWrite {
+  readonly write: Readonly<RememberInput>;
+  /** The old record of a supersession, which may hold the same content. */
+  readonly replaces?: string;
+}
+
+/** Waits before each listing. Records that landed were older than the error itself. */
+const LANDED_WAITS_MS = [0, 2_000, 5_000];
+
+const LANDED_NOTE =
+  " landed: the service answered this write with an error, but the record is there, so don't send it again.";
+
+/**
+ * Explain the landed mark, when a record carries one.
+ *
+ * @param marks - The marks of every record written.
+ * @returns {string} The note, or nothing.
+ */
+function landedNote(marks: readonly (WriteMarks | undefined)[]): string {
+  return marks.some((mark) => mark?.landed === true) ? LANDED_NOTE : "";
+}
+
+/**
+ * Whether a failed write leaves its record in doubt. A refusal doesn't.
+ *
+ * @param error - What the write threw.
+ * @returns {boolean} True for a 5xx, a dropped connection or an unreadable 2xx answer.
+ */
+function leavesDoubt(error: unknown): boolean {
+  const { statusCode } = (error ?? {}) as { statusCode?: unknown };
+  return mayHaveLanded(error) || (typeof statusCode === "number" && statusCode >= 500);
+}
+
+/**
+ * List what one session stored since an instant, from a cursor a minute before it.
+ *
+ * @param profile - Profile to list.
+ * @param call - Session, instant in milliseconds and abort signal.
+ * @returns {Promise<string[]>} Memory ids, newest first.
+ * @throws {Error} When the pages run out before the listing ends.
+ */
+async function sessionIdsSince(
+  profile: MemoryProfile,
+  call: Readonly<{ sessionId: string; since: number }> & AbortOptions,
+): Promise<string[]> {
+  const list = requireCapability(profile, "list");
+  const { sessionId, signal } = call;
+  const ids: string[] = [];
+  let cursor = ulidAt(Math.max(0, call.since - SUCCESSOR_LEAD_MS));
+  for (let page = 0; page < MAX_SUCCESSOR_PAGES; page += 1) {
+    const result = await list({ limit: MAX_TOOL_LIST_LIMIT, cursor, sessionId, signal });
+    ids.push(...result.memories.map(({ id }) => id));
+    if (result.cursor === undefined) return ids.reverse();
+    cursor = result.cursor;
+  }
+  throw new Error(
+    `the session holds more than ${MAX_SUCCESSOR_PAGES * MAX_TOOL_LIST_LIMIT} memories from the last minutes`,
+  );
+}
+
+/**
+ * Look for the record of a failed write by its exact content.
+ *
+ * @param profile - Profile that was written.
+ * @param call - The write, its session and when it began.
+ * @returns {Promise<Memory | undefined>} The record, or nothing once every listing lacked it.
+ * @throws {unknown} When a listing fails or the last one names a record nobody can read.
+ */
+async function landedRecord(
+  profile: MemoryProfile,
+  call: Readonly<MemoryWrite & { sessionId: string; since: number }> & AbortOptions,
+): Promise<Memory | undefined> {
+  const others = new Set([call.replaces]);
+  let unread: { error: unknown } | undefined;
+  for (const wait of LANDED_WAITS_MS) {
+    await delay(wait, call.signal);
+    const listed = await sessionIdsSince(profile, call);
+    const ids = listed.filter((id) => !others.has(id));
+    unread = undefined;
+    for (const [id, reading] of await readMemories(profile, ids, { signal: call.signal })) {
+      if ("error" in reading) unread = reading;
+      else if (reading.memory.content === call.write.content) return reading.memory;
+      else others.add(id);
+    }
+  }
+  if (unread !== undefined) throw unread.error;
+  return undefined;
+}
+
+/**
+ * Write once, and look for the record when the answer leaves it in doubt.
+ *
+ * @param profile - Profile to write.
+ * @param call - The write and abort signal.
+ * @returns {Promise<{ memory: Memory; landed?: true }>} The record, marked when a listing found it.
+ * @throws {Error} The failure, with what the listings showed when there is a session to list.
+ */
+async function writeOnce(
+  profile: MemoryProfile,
+  call: Readonly<MemoryWrite> & AbortOptions,
+): Promise<{ memory: Memory; landed?: true }> {
+  const { write, signal } = call;
+  const since = Date.now();
+  try {
+    return { memory: await requireCapability(profile, "remember")(write, { signal }) };
+  } catch (error) {
+    const { sessionId } = write;
+    if (typeof sessionId !== "string" || !leavesDoubt(error)) throw error;
+    const session = `session ${quoteToolText(sessionId)}`;
+    let finding: string;
+    try {
+      const memory = await landedRecord(profile, { ...call, sessionId, since });
+      if (memory !== undefined) return { memory, landed: true };
+      const seconds = LANDED_WAITS_MS.reduce((sum, wait) => sum + wait, 0) / 1_000;
+      finding = `${LANDED_WAITS_MS.length} listings of ${session} over ${seconds} s didn't show it, so it can be sent again`;
+    } catch (lookup) {
+      signal?.throwIfAborted();
+      finding = `Looking for it in ${session} failed too, so check memory_list before sending it again: ${toolErrorMessage(lookup)}`;
+    }
+    throw new Error(withSentence(toolErrorMessage(error), finding), { cause: error });
+  }
+}
+
 /**
  * Store one memory, reporting what it superseded when asked.
  *
  * @param profile - Profile to write.
  * @param call - The write, the report flag and abort signal.
- * @returns {Promise<{ memory: Memory; superseded?: SupersessionReport }>} Record and report.
+ * @returns {Promise<{ memory: Memory } & WriteMarks>} The record and what to say about it.
  */
 async function storeMemory(
   profile: MemoryProfile,
-  call: Readonly<{ write: RememberInput; report: boolean }> & AbortOptions,
-): Promise<{ memory: Memory; superseded?: SupersessionReport }> {
-  const remember = requireCapability(profile, "remember");
+  call: Readonly<MemoryWrite & { report: boolean }> & AbortOptions,
+): Promise<{ memory: Memory } & WriteMarks> {
+  if (!call.report) return writeOnce(profile, call);
   const options = { signal: call.signal };
-  if (!call.report) return { memory: await remember(call.write, options) };
   const ranking = await supersessionCandidates(profile, { ...call.write, ...options });
-  const memory = await remember(call.write, options);
-  if ("unchecked" in ranking) return { memory, superseded: ranking };
-  return {
-    memory,
-    superseded: await supersededBy(profile, { ...ranking, stored: memory, ...options }),
-  };
+  const written = await writeOnce(profile, call);
+  if ("unchecked" in ranking) return { ...written, superseded: ranking };
+  const superseded = await supersededBy(profile, {
+    ...ranking,
+    stored: written.memory,
+    ...options,
+  });
+  return { ...written, superseded };
 }
 
 /** What superseded one record, or why nobody knows. */
@@ -1567,10 +1708,9 @@ function assertCopySource(
 /** Cancellation plus the Workers binding a copy goes through, if any. */
 type CopyOptions = AbortOptions & Readonly<{ binding?: AgentMemoryNamespaceBinding }>;
 
-interface StoredCopy {
+interface StoredCopy extends WriteMarks {
   readonly target: string;
   readonly memory: Memory;
-  readonly superseded?: SupersessionReport;
 }
 
 interface CopyWrite {
@@ -1591,17 +1731,17 @@ interface CopyWrite {
  */
 function storedCopiesText(stored: readonly StoredCopy[], write: Readonly<CopyWrite>): string {
   const copied = `${write.content}${write.sourceLine ?? ""}`;
-  const records = stored.map(({ target, memory, superseded }, index) => ({
+  const records = stored.map(({ target, memory, ...marks }, index) => ({
     target,
     ...writtenRecord(memory, index === 0 ? write.content : copied),
-    ...(superseded === undefined ? {} : { superseded }),
+    ...marks,
   }));
   const sourceNote =
     write.sourceLine === undefined
       ? ""
       : ` Each copy ends with a blank line and ${write.sourceLine.trim()}`;
   const supersededNote = write.report === true ? SUPERSEDED_READABLE_NOTE : "";
-  return `Stored the same memory in ${stored.length} profiles.${sourceNote} ${WRITTEN_CONTENT_NOTE}${supersededNote}\n${recordLines(records)}`;
+  return `Stored the same memory in ${stored.length} profiles.${sourceNote} ${WRITTEN_CONTENT_NOTE}${landedNote(stored)}${supersededNote}\n${recordLines(records)}`;
 }
 
 /**
@@ -1609,14 +1749,19 @@ function storedCopiesText(stored: readonly StoredCopy[], write: Readonly<CopyWri
  *
  * @param stored - Records written before or beside the failed copies.
  * @param failed - Each failed copy with its reason.
- * @param sourceLine - The line copies end with, if any.
+ * @param write - The session the lookups went through and the line copies end with, if any.
  * @returns {Error} One error for the whole call.
  */
 function failedCopiesError(
   stored: readonly StoredCopy[],
   failed: readonly { readonly target: string; readonly reason: unknown }[],
-  sourceLine?: string,
+  write: Readonly<CopyWrite>,
 ): Error {
+  const { sourceLine } = write;
+  const check =
+    write.sessionId === undefined
+      ? "Check memory_list in each failed profile before retrying, since a failed write may have landed anyway, and retry"
+      : "Go by what each failure says about its record, and retry";
   const storedText = stored
     .map(
       ({ target, memory, superseded }) =>
@@ -1629,7 +1774,7 @@ function failedCopiesError(
     )
     .join("; ");
   return new Error(
-    `Stored memory in ${storedText}, but ${failed.length} of ${stored.length + failed.length - 1} copies failed. ${failedText}. Check memory_list in each failed profile before retrying, since a failed write may have landed anyway, and retry only the profiles that lack the memory, each as its own memory_remember without copies. Repeating this call would store the main record again.${sourceLine === undefined ? "" : ` Give a retried copy content that ends with ${JSON.stringify(sourceLine)}, as the stored ones do.`}`,
+    `Stored memory in ${storedText}, but ${failed.length} of ${stored.length + failed.length - 1} copies failed. ${failedText}. ${check} only the profiles that lack the memory, each as its own memory_remember without copies. Repeating this call would store the main record again.${sourceLine === undefined ? "" : ` Give a retried copy content that ends with ${JSON.stringify(sourceLine)}, as the stored ones do.`}`,
   );
 }
 
@@ -1667,15 +1812,11 @@ async function rememberCopies(
     if (outcome.status === "fulfilled") stored.push({ target, ...outcome.value });
     else failed.push({ target, reason: outcome.reason });
   });
-  if (failed.length > 0) throw failedCopiesError(stored, failed, write.sourceLine);
+  if (failed.length > 0) throw failedCopiesError(stored, failed, write);
   return {
     content: [{ type: "text", text: storedCopiesText(stored, write) }],
     details: {
-      records: stored.map(({ target, memory, superseded }) => ({
-        target,
-        ...memory,
-        ...(superseded === undefined ? {} : { superseded }),
-      })),
+      records: stored.map(({ target, memory, ...marks }) => ({ target, ...memory, ...marks })),
     },
   };
 }
@@ -1888,8 +2029,9 @@ async function supersedeCopy(
 ): Promise<ReplacedRecord> {
   const { params, content } = call;
   const scoped = { ...params, ...copy.scope, oldMemoryId: copy.oldMemoryId, content };
-  const { memory, superseded } = await storeMemory(copy.profile, {
+  const { memory, ...marks } = await storeMemory(copy.profile, {
     write: { content, sessionId: optionalString(params.sessionId) },
+    replaces: copy.oldMemoryId,
     report: params.reportSuperseded === true,
     ...options,
   });
@@ -1897,7 +2039,7 @@ async function supersedeCopy(
     {
       profile: copy.profile,
       params: scoped,
-      superseded,
+      marks,
       replacementMemoryId: memory.id,
       verifyFailure: `Stored replacement copy ${quoteToolText(memory.id)} for old copy ${quoteToolText(copy.oldMemoryId)}, but verification failed`,
       done: "",
@@ -2152,10 +2294,10 @@ export const memoryToolExecutors = {
     }
     const write = { content, sessionId: optionalString(params.sessionId) };
     const report = params.reportSuperseded === true;
-    const { memory, superseded } = await storeMemory(profile, { write, report, ...options });
+    const { memory, ...marks } = await storeMemory(profile, { write, report, ...options });
     if (params.copies !== undefined) {
       const target = memoryTarget(params);
-      return rememberCopies({ target, memory, superseded }, params.copies, {
+      return rememberCopies({ target, memory, ...marks }, params.copies, {
         ...options,
         write:
           params.copySource === true
@@ -2164,16 +2306,15 @@ export const memoryToolExecutors = {
         binding,
       });
     }
-    const reported = superseded === undefined ? {} : { superseded };
-    const record = recordLines([{ ...writtenRecord(memory, write.content), ...reported }]);
+    const record = recordLines([{ ...writtenRecord(memory, write.content), ...marks }]);
     return {
       content: [
         {
           type: "text",
-          text: `Stored memory in ${memoryTarget(params)}. ${WRITTEN_CONTENT_NOTE}${report ? SUPERSEDED_READABLE_NOTE : ""}\n${record}`,
+          text: `Stored memory in ${memoryTarget(params)}. ${WRITTEN_CONTENT_NOTE}${landedNote([marks])}${report ? SUPERSEDED_READABLE_NOTE : ""}\n${record}`,
         },
       ],
-      details: { ...memory, ...reported },
+      details: { ...memory, ...marks },
     };
   },
 
@@ -2192,8 +2333,9 @@ export const memoryToolExecutors = {
         ? undefined
         : await findOldCopies(params, params.copies, { ...options, binding });
     const profile = await getProfile(params, binding);
-    const { memory: replacement, superseded } = await storeMemory(profile, {
+    const { memory: replacement, ...marks } = await storeMemory(profile, {
       write: { content: params.content, sessionId: optionalString(params.sessionId) },
+      replaces: params.oldMemoryId,
       report: params.reportSuperseded === true,
       ...options,
     });
@@ -2204,7 +2346,7 @@ export const memoryToolExecutors = {
         {
           profile,
           params,
-          superseded,
+          marks,
           replacementMemoryId: replacement.id,
           verifyFailure: `Stored replacement memory ${quoteToolText(replacement.id)} for old memory ${quoteToolText(params.oldMemoryId)}, but verification failed`,
           done: `Superseded memory ${quoteToolText(params.oldMemoryId)} with ${quoteToolText(replacement.id)}`,

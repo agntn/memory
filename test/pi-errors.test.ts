@@ -160,13 +160,14 @@ describe("Pi execution errors", () => {
   const unreachable = "No complete answer came back from Cloudflare Agent Memory";
   const readFailure = `${unreachable} after 3 attempts, which usually passes, so try the call again later`;
   const writeFailure = `${unreachable}, and a write that fails this way may still have landed, so repeat it only once a read shows it did not`;
+  const networkCause = "fetch failed: getaddrinfo ENOTFOUND example.invalid";
   it.each([
     ["memory_namespace_list", {}, readFailure, 3],
     [
       "memory_remember",
-      { namespace: "test", profile: "agent", content: "synthetic" },
-      writeFailure,
-      1,
+      { namespace: "test", profile: "agent", content: "synthetic", sessionId: "s-1" },
+      `${writeFailure}: ${networkCause}. Looking for it in session "s-1" failed too, so check memory_list before sending it again: ${readFailure}`,
+      4,
     ],
     ["memory_recall", { namespace: "test", profile: "agent", query: "synthetic" }, readFailure, 3],
   ])("keeps the network cause in %s", async (...[name, params, failure, calls]) => {
@@ -187,10 +188,7 @@ describe("Pi execution errors", () => {
       .catch((cause: unknown) => cause);
     await settle(execution);
 
-    expect(await execution).toHaveProperty(
-      "message",
-      `${failure}: fetch failed: getaddrinfo ENOTFOUND example.invalid`,
-    );
+    expect(await execution).toHaveProperty("message", `${failure}: ${networkCause}`);
     expect(fetch).toHaveBeenCalledTimes(calls);
   });
 });
