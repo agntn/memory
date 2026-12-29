@@ -5,6 +5,7 @@ import {
   createMemoryTools,
   hostSessionId,
   type MemoryToolName,
+  prepareMemoryGet,
   scopedCallArguments,
 } from "../shared/memory-tool-definitions.ts";
 import { hostMemoryFields } from "../shared/memory-fields.ts";
@@ -83,19 +84,6 @@ function renderers(
       ),
     renderResult: resultLine,
   };
-}
-
-/**
- * Moves a lone string `id` into the `memoryIds` list `memory_get` takes.
- *
- * @param args - Raw model arguments.
- * @returns {unknown} The repaired call, or `args` untouched.
- */
-function singleIdAsList(args: unknown): unknown {
-  if (typeof args !== "object" || args === null || Array.isArray(args)) return args;
-  const { id, ...rest } = args as Record<string, unknown>;
-  if (typeof id !== "string" || Object.hasOwn(rest, "memoryIds")) return args;
-  return { ...rest, memoryIds: [id] };
 }
 
 /**
@@ -200,7 +188,7 @@ export default function memoryExtension(pi: ExtensionAPI) {
   });
   const tools = withMemoryJobs(shared, "pi");
   registerPiTools(pi, tools, {
-    prepareArguments: { memory_get: singleIdAsList },
+    prepareArguments: { memory_get: prepareMemoryGet },
     renderers: Object.fromEntries(
       tools.map(({ name }) => [
         name,

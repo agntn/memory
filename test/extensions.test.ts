@@ -487,16 +487,18 @@ describe("memory extensions", () => {
     }
   });
 
-  it("moves a lone Pi id into memoryIds and leaves every other shape to validation", () => {
+  it("uses a lone Pi id as memoryId and leaves ambiguous calls to validation", () => {
     vi.stubEnv("XDG_CONFIG_HOME", "/nonexistent/agntn-memory-test");
     const { prepareArguments } = tool(piTools(), "memory_get");
     const call = { namespace: "research", profile: "project" };
-    const native = { ...call, memoryIds: ["mem-1"] };
+    const native = { ...call, memoryId: "mem-1" };
+    const conflicting = { ...native, id: "mem-2" };
     const both = { ...call, id: "mem-1", memoryIds: ["mem-2"] };
     const numeric = { ...call, id: 7 };
 
     expect(prepareArguments!({ ...call, id: "mem-1" })).toEqual(native);
     expect(prepareArguments!(native)).toBe(native);
+    expect(prepareArguments!(conflicting)).toBe(conflicting);
     expect(prepareArguments!(both)).toBe(both);
     expect(prepareArguments!(numeric)).toBe(numeric);
   });

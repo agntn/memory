@@ -210,6 +210,28 @@ function assertWholeScope(input: object, scope: ProfileParams | undefined): void
 }
 
 /**
+ * A record calls it `id`. Don't pick a winner when the caller supplied two fields.
+ *
+ * @param args - Raw `memory_get` arguments from Pi or MCP.
+ * @returns {unknown} A lone string `id` renamed to `memoryId`, or the original arguments.
+ */
+export function prepareMemoryGet(args: unknown): unknown {
+  if (
+    typeof args !== "object" ||
+    args === null ||
+    Array.isArray(args) ||
+    !("id" in args) ||
+    typeof args.id !== "string" ||
+    "memoryId" in args ||
+    "memoryIds" in args
+  ) {
+    return args;
+  }
+  const { id, ...rest } = args;
+  return { ...rest, memoryId: id };
+}
+
+/**
  * One id list for the executor, whichever of the two fields the call used.
  *
  * @param input - Arguments the core validated.
