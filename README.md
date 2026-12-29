@@ -275,7 +275,7 @@ Reads work right away. Writes get a 403 until you pass `effects: ["read", "write
 - **Treat generated text as untrusted.** Summaries and synthesized answers are service-generated. Check memory content before acting on them.
 - **Replacement isn't atomic.** `memory_supersede` writes the replacement and reads it back by ID. If Cloudflare already kept the old ID as history, it returns immediately. No need to wait for the past to catch up. Otherwise, recall must find the replacement before the old ID is deleted. A failed check keeps both, and there's no in-place memory editing.
 - **Ingest is asynchronous.** Extracted memories may not be available immediately.
-- **A failed write may still have landed.** HTTP reads retry on certain failures. Writes go out once, so check the result before trying a failed write again.
+- **A failed write may still have landed.** HTTP reads retry on certain failures. Writes go out once. When the answer gets lost, `memory_remember` and `memory_supersede` check the session for the record themselves and say if it's there. No session or no agent tools? Then the detective work is still yours.
 - **Backends differ.** Cloudflare binding, Cloudflare HTTP, and Mnemopi don't all offer the same capabilities. Mnemopi isn't available through the agent tools.
 
 For details and limitations, see [service behavior](./docs/service-behavior.md). Timing and failed writes matter more than a tidy demo.

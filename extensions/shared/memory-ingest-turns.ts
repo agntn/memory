@@ -143,12 +143,12 @@ export function ingestMessages(message: unknown, author?: string): IngestMessage
 }
 
 /**
- * Whether the batch may have landed: a dropped connection or an unreadable 2xx answer.
+ * Whether a write may have landed: a dropped connection or an unreadable 2xx answer.
  *
- * @param error - What the ingest threw.
- * @returns {boolean} True when sending it again could extract it twice.
+ * @param error - What the write threw.
+ * @returns {boolean} True when sending it again could store it twice.
  */
-function mayHaveLanded(error: unknown): boolean {
+export function mayHaveLanded(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === "MemoryNetworkError") return true;
   const { statusCode } = error as { statusCode?: unknown };

@@ -6,6 +6,7 @@ import {
   memoryToolMeta,
 } from "../extensions/shared/memory-tools.ts";
 import { ulidAt } from "../extensions/shared/memory-ids.ts";
+import type { MemoryToolResult } from "../extensions/shared/memory-tools.types.ts";
 import { toolErrorMessage } from "../extensions/shared/tool-errors.ts";
 
 interface StubResponse {
@@ -2436,6 +2437,253 @@ describe("remember copies", () => {
       }),
     ).rejects.toThrow(message);
     expect(urls).toEqual([]);
+  });
+});
+
+describe("failed write lookup", () => {
+  const params = {
+    namespace: "research",
+    profile: "project",
+    content: "shared fact",
+    sessionId: "s-1",
+  };
+
+  type Failure = "stored" | "late" | "lost" | "dropped" | "refused";
+  type Entry = Record<string, unknown>;
+
+  /* A ULID minted at that instant, ending with a name to recognize it by. */
+  function mintedAt(milliseconds: number, name: string): string {
+    const tail = name.toUpperCase().replaceAll("O", "0").padStart(16, "0");
+    return ulidAt(milliseconds).slice(0, 10) + tail;
+  }
+
+  /* One profile. "lost" keeps nothing, and "late" lists the record from the second listing on. */
+  class FakeProfile {
+    listings = 0;
+    readonly name: string;
+    readonly failure: Failure | undefined;
+    records: Entry[];
+
+    constructor(name: string, failure: Failure | undefined, records: Entry[]) {
+      this.name = name;
+      this.failure = failure;
+      this.records = records;
+    }
+
+    answer(rest: string, init: RequestInit | undefined): StubResponse {
+      if (rest === "remember") return this.remember(init);
+      if (rest === "recall") return this.recall();
+      if (rest === "memories") return this.list();
+      return this.one(rest.slice("memories/".length), init?.method);
+    }
+
+    remember(init: RequestInit | undefined): StubResponse {
+      if (this.failure === "refused") return { failure: { status: 400, message: "refused" } };
+      const sent = JSON.parse(String(init?.body)) as { content: string; sessionId?: string };
+      const id = mintedAt(Date.now(), this.name);
+      const memory = { ...memoryEntry(id, sent.sessionId ?? null), content: sent.content };
+      if (this.failure !== "lost") this.records = [...this.records, memory];
+      if (this.failure === "dropped") throw new TypeError("socket hang up");
+      return this.failure === undefined
+        ? { result: memory }
+        : { failure: { status: 500, message: "internal" } };
+    }
+
+    recall(): StubResponse {
+      const candidates = this.records.map((record) => ({ ...record, score: 0.9 }));
+      return { result: { count: candidates.length, answer: "", candidates } };
+    }
+
+    list(): StubResponse {
+      this.listings += 1;
+      if (this.failure === "late" && this.listings === 1) return { result: [] };
+      return { result: this.records.map(({ content: _content, ...entry }) => entry) };
+    }
+
+    one(id: string, method: string | undefined): StubResponse {
+      const found = this.records.find((record) => record["id"] === id);
+      if (found === undefined) return { failure: { status: 500, message: "unknown id" } };
+      if (method === "DELETE") this.records = this.records.filter((record) => record !== found);
+      return { result: found };
+    }
+  }
+
+  /* A service that keeps records per profile and may lose the answer to a write. */
+  function stubService(
+    failures: Readonly<Record<string, Failure>>,
+    held: Readonly<Record<string, Entry[]>> = {},
+  ): { calls: string[]; listings: URLSearchParams[] } {
+    const profiles = new Map<string, FakeProfile>();
+    const calls: string[] = [];
+    const listings: URLSearchParams[] = [];
+    stubCloudflare((input, init) => {
+      const url = new URL(input);
+      const [target = "", rest = ""] = url.pathname
+        .replace(/^.*\/namespaces\//, "")
+        .replace("/profiles/", "/")
+        .split(/(?<=^[^/]+\/[^/]+)\//);
+      const profile =
+        profiles.get(target) ??
+        new FakeProfile(target.split("/")[1] ?? "", failures[target], held[target] ?? []);
+      profiles.set(target, profile);
+      calls.push(`${init?.method ?? "GET"} ${target} ${rest}`);
+      if (rest === "memories") listings.push(url.searchParams);
+      return profile.answer(rest, init);
+    });
+    useRetryTimers();
+    return { calls, listings };
+  }
+
+  /* The writes a run sent, by profile. */
+  function writes(calls: readonly string[]): string[] {
+    return calls.filter((call) => call.endsWith(" remember"));
+  }
+
+  it.each(["stored", "late", "dropped"] as const)(
+    "returns the record of a write that failed but landed (%s)",
+    async (mode) => {
+      const { calls, listings } = stubService({ "research/project": mode });
+      const since = Date.now();
+
+      const result = (await settle(memoryToolExecutors.remember(params))) as MemoryToolResult;
+
+      expect(result.details).toMatchObject({ id: expect.stringMatching(/PR0JECT$/), landed: true });
+      expect(records(result)).toEqual([
+        expect.objectContaining({ id: expect.stringMatching(/PR0JECT$/), landed: true }),
+      ]);
+      expect(textOf(result)).toContain(
+        "answered this write with an error, but the record is there",
+      );
+      expect(writes(calls)).toEqual(["POST research/project remember"]);
+      expect(listings[0]?.get("session_id")).toBe("s-1");
+      const cursor = listings[0]?.get("cursor") ?? "";
+      expect(cursor >= ulidAt(since - 60_000) && cursor < ulidAt(since)).toBe(true);
+    },
+  );
+
+  it("says the record wasn't there after a write that stored nothing", async () => {
+    const { calls, listings } = stubService(
+      { "research/project": "lost" },
+      { "research/project": [{ ...memoryEntry("mem-other", "s-1"), content: "another fact" }] },
+    );
+
+    const error = await settle(memoryToolExecutors.remember(params));
+
+    expect((error as Error).message).toMatch(
+      /failed with 500.*: internal\. Session "s-1" didn't show it in 3 listings over 7 s, so it can be sent again$/,
+    );
+    expect(error).toMatchObject({ name: "MemoryServerError", statusCode: 500 });
+    expect(writes(calls)).toHaveLength(1);
+    expect(listings).toHaveLength(3);
+    expect(calls.filter((call) => call.endsWith("memories/mem-other"))).toHaveLength(1);
+  });
+
+  it.each(["lost", "stored"] as const)(
+    "tells an equal record from a moment earlier apart from a %s write",
+    async (mode) => {
+      const earlier = mintedAt(Date.now() - 5_000, "earlier");
+      stubService(
+        { "research/project": mode },
+        { "research/project": [{ ...memoryEntry(earlier, "s-1"), content: params.content }] },
+      );
+
+      const outcome = await settle(memoryToolExecutors.remember(params));
+
+      if (mode === "stored") {
+        expect((outcome as MemoryToolResult).details["id"]).toMatch(/PR0JECT$/);
+      } else {
+        expect((outcome as Error).message).toContain(
+          `check memory_list before sending it again: "${earlier}" holds the same content but is older than this write`,
+        );
+      }
+    },
+  );
+
+  it.each([
+    ["a write without a session", { "research/project": "stored" }, { sessionId: undefined }],
+    ["a refused write", { "research/project": "refused" }, {}],
+  ] as const)("doesn't look for %s", async (_case, fails, change) => {
+    const { calls } = stubService(fails);
+
+    const error = await settle(memoryToolExecutors.remember({ ...params, ...change }));
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).not.toContain("listings");
+    expect(calls).toEqual(["POST research/project remember"]);
+  });
+
+  it("admits it couldn't look when the listing fails too", async () => {
+    stubCloudflare({ failure: { status: 503, message: "down" } });
+    useRetryTimers();
+
+    const error = await settle(memoryToolExecutors.remember(params));
+
+    expect((error as Error).message).toContain(
+      'Session "s-1" doesn\'t settle it, so check memory_list before sending it again',
+    );
+  });
+
+  it("reports each failed copy on its own and leaves the main record alone", async () => {
+    const { calls } = stubService({ "team/agent": "stored", "team/other": "lost" });
+    const copies = [
+      { namespace: "team", profile: "agent" },
+      { namespace: "team", profile: "other" },
+    ];
+
+    const landed = (await settle(
+      memoryToolExecutors.remember({ ...params, copies: copies.slice(0, 1) }),
+    )) as MemoryToolResult;
+    const [main, copy] = records<{ target: string; landed?: boolean }>(landed);
+    expect(main).toMatchObject({ target: "research/project" });
+    expect(main).not.toHaveProperty("landed");
+    expect(copy).toMatchObject({
+      target: "team/agent",
+      id: expect.stringMatching(/AGENT$/),
+      landed: true,
+    });
+
+    calls.length = 0;
+    const error = await settle(memoryToolExecutors.remember({ ...params, copies }));
+    const { message } = error as Error;
+    expect(message).toMatch(/team\/agent "\w+AGENT", but 1 of 2 copies failed\. team\/other: /);
+    expect(message).toContain("so it can be sent again. Go by what each failure");
+    expect(message).not.toContain("Check memory_list in each failed profile");
+    expect(writes(calls).toSorted()).toEqual([
+      "POST research/project remember",
+      "POST team/agent remember",
+      "POST team/other remember",
+    ]);
+  });
+
+  it("finishes a supersession whose replacement landed behind an error", async () => {
+    const old = { ...memoryEntry("mem-old", "s-1"), content: "old fact" };
+    const { calls } = stubService({ "research/project": "stored" }, { "research/project": [old] });
+
+    const result = (await settle(
+      memoryToolExecutors.supersede({ ...params, oldMemoryId: "mem-old", query: "the fact" }),
+    )) as MemoryToolResult;
+
+    expect(result.details).toMatchObject({
+      oldMemoryId: "mem-old",
+      oldMemoryDeleted: true,
+      landed: true,
+      newMemory: { id: expect.stringMatching(/PR0JECT$/) },
+    });
+    expect(writes(calls)).toHaveLength(1);
+  });
+
+  it("never takes the old record for its own replacement", async () => {
+    const old = { ...memoryEntry("mem-old", "s-1"), content: params.content };
+    const { calls } = stubService({ "research/project": "lost" }, { "research/project": [old] });
+
+    const error = await settle(
+      memoryToolExecutors.supersede({ ...params, oldMemoryId: "mem-old", query: "the fact" }),
+    );
+
+    expect((error as Error).message).toContain(
+      "didn't show it in 3 listings over 7 s, so it can be sent again",
+    );
+    expect(calls.some((call) => call.startsWith("DELETE"))).toBe(false);
   });
 });
 
