@@ -1049,6 +1049,16 @@ describe("OMP rows", () => {
     for (const row of rows) expect(row.length).toBeLessThanOrEqual(20);
   });
 
+  it("fits text symbols in a single cell after the result indent", () => {
+    const rows = tool(ompTools(), "memory_get").renderResult!(
+      { content: [{ type: "text", text: "1234567890123456↗⚙x" }], details: {} },
+      { expanded: true, isPartial: false },
+      {},
+    ).render!(20);
+
+    expect(rows.slice(1)).toEqual(["  1234567890123456↗⚙", "  x"]);
+  });
+
   it("never draws a row wider than a narrow terminal", () => {
     const rendered = tool(ompTools(), "memory_get").renderResult!(
       { content: [{ type: "text", text: "日日" }], details: {} },
