@@ -47,7 +47,7 @@ const textEncoder = new TextEncoder();
  * @param part - A content part.
  * @returns {boolean} True for `{ type: "text", text }`.
  */
-function isTextPart(part: unknown): part is { text: string } {
+export function isTextPart(part: unknown): part is { text: string } {
   if (typeof part !== "object" || part === null) return false;
   const { type, text } = part as { type?: unknown; text?: unknown };
   return type === "text" && typeof text === "string";
