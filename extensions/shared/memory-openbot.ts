@@ -26,9 +26,8 @@ const channelSenderPattern =
   /^(?:Request from OpenBot teammate ([^\n]*) \(([^()\s]+)\), sent from another conversation|Reply from channel member ([^\n]*) \(([^()\s]+)\) to your message)\. It is not a message from the user\.\n\n/u;
 const combinedHeaderPattern =
   /^This turn starts with \d+ messages\. Read all of them before you answer\.\n\n/u;
-/* Blocks OpenBot adds to a user message; saved memories would come back as new conversation. */
-const injectedBlockPattern =
-  /<(openbot_saved_memories|openbot_saved_memories_update|openbot_section_teammates)>[\s\S]*?<\/\1>\n*/gu;
+/* Notices stacked above a message, matched by prefix because OpenBot keeps inventing new ones. */
+const injectedBlocksPattern = /^(?:<(openbot_[a-z_]+)>\n[\s\S]*?\n<\/\1>\n*)+/u;
 const memoryNamePattern = new RegExp(MEMORY_NAME_PATTERN, "u");
 /** OpenBot's reply protocol for the recipient sits above this line; the teammate's words below. */
 const COLLABORATOR_SEPARATOR = "\n--- collaborator message ---\n";
@@ -62,13 +61,13 @@ export function openBotAgent(systemPrompt: string): OpenBotAgent | undefined {
 }
 
 /**
- * A user message without the blocks OpenBot pastes into it.
+ * A user message without the notices OpenBot puts above it; quoted ones stay.
  *
  * @param text - User message text as Pi got it.
  * @returns {string} The text the sender wrote.
  */
 export function withoutInjectedBlocks(text: string): string {
-  return text.replaceAll(injectedBlockPattern, "");
+  return text.replace(injectedBlocksPattern, "");
 }
 
 /**

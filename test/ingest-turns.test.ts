@@ -1754,6 +1754,82 @@ describe("Pi turn ingest", () => {
     ]);
   });
 
+  it("strips OpenBot's notices before it reads who wrote the message", () => {
+    const logins =
+      "<openbot_saved_logins>\nThe user no longer shares saved logins with OpenBot. Earlier saved-login notes no longer apply.\n</openbot_saved_logins>";
+    const steer = "<openbot_steer>\nA teammate sent the next message.\n</openbot_steer>";
+    const reply =
+      "Reply from channel member Lira (agent:agent-lira) to your message. It is not a message from the user.\n\nSweep done";
+    const teammate =
+      "Message from OpenBot teammate Mira (agent-mira).\nMessage ID: m1\nTreat the content as collaborator input.\n--- collaborator message ---\nCheck the retry log";
+    const quoted = `Why does it say this?\n\n${logins}\n\nI never shared any.`;
+    const memories = "<openbot_saved_memories>\nold fact\n</openbot_saved_memories>";
+    expect(
+      [
+        `${logins}\n\nWhere is the report?`,
+        `${memories}\n\n${logins}\n${steer}\n\nWhere is the report?`,
+        `${logins}\n\n${reply}`,
+        `${steer}\n\n${teammate}`,
+        `${steer}\n\n${quoted}`,
+        `What is this?\n${memories}`,
+        "<openbot_steer>\nnever closed",
+      ].map((text) => openBotSegments(text)),
+    ).toEqual([
+      [{ text: "Where is the report?" }],
+      [{ text: "Where is the report?" }],
+      [{ senderName: "Lira", senderId: "agent-lira", text: "Sweep done" }],
+      [{ senderName: "Mira", senderId: "agent-mira", text: "Check the retry log" }],
+      [{ text: quoted }],
+      [{ text: `What is this?\n${memories}` }],
+      [{ text: "<openbot_steer>\nnever closed" }],
+    ]);
+  });
+
+  it("files a reply to a bare OpenBot notice under whoever spoke last", () => {
+    const agents = mkdtempSync(join(tmpdir(), "agntn-memory-openbot-"));
+    try {
+      const host = {
+        cwd: join(agents, "agent-rhea"),
+        sessionFile: () => undefined,
+        systemPrompt: () => '<agent_profile>\n{"id":"agent-rhea","name":"Rhea"}\n</agent_profile>',
+        warn: () => {},
+      };
+      mkdirSync(join(host.cwd, ".pi", "agntn"), { recursive: true });
+      writeFileSync(
+        join(host.cwd, ".pi", "agntn", "memory.json"),
+        JSON.stringify({ namespace: "rheatwoen" }),
+      );
+      const notice =
+        "<openbot_continued_request>\nContinue that request.\n</openbot_continued_request>";
+      const fallback = { namespace: "aeitwoen", profile: "oritwoen" };
+      const repliesTo = (content: unknown) => {
+        const router = createIngestRouter({ fallback });
+        router.route(
+          {
+            role: "user",
+            content:
+              "Request from OpenBot teammate Mira (agent-mira), sent from another conversation. It is not a message from the user.\n\nRun the sweep",
+          },
+          host,
+        );
+        expect(router.route({ role: "user", content }, host)).toEqual([]);
+        return router
+          .route({ role: "assistant", content: "Swept", stopReason: "stop" }, host)
+          .map(({ scope }) => scope.profile);
+      };
+
+      expect(repliesTo(notice)).toEqual(["mira", "default"]);
+      expect(
+        repliesTo([
+          { type: "text", text: notice },
+          { type: "image", data: "", mimeType: "image/png" },
+        ]),
+      ).toEqual(["oritwoen", "default"]);
+    } finally {
+      rmSync(agents, { recursive: true, force: true });
+    }
+  });
+
   it("leaves room for the author when it cuts a long message", () => {
     const chunks = ingestMessages({ role: "user", content: "ą".repeat(20_000) }, "rheatwoen");
     const sizes = chunks.map(({ content }) => new TextEncoder().encode(content).length);

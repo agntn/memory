@@ -2,7 +2,13 @@ import { dirname, join } from "node:path";
 import { MAX_TOOL_PROFILE_CHARACTERS } from "./memory-tool-contract.ts";
 import type { RoutedMessage } from "./memory-ingest-turns.ts";
 import type { IngestParams } from "./memory-tools.types.ts";
-import { ingestMessages, messageText, redactedMessage, scopeKey } from "./memory-ingest-turns.ts";
+import {
+  ingestMessages,
+  isTextPart,
+  messageText,
+  redactedMessage,
+  scopeKey,
+} from "./memory-ingest-turns.ts";
 import {
   agentNamespace,
   agentScopePath,
@@ -266,6 +272,17 @@ function userSegments(text: string, channel: ChannelSenders | undefined): OpenBo
 }
 
 /**
+ * Whether a user message is only OpenBot talking: no words and no picture from anyone.
+ *
+ * @param content - The message content as Pi got it.
+ * @returns {boolean} True when the message names no new sender.
+ */
+function onlyNotices(content: unknown): boolean {
+  if (Array.isArray(content) && !content.every(isTextPart)) return false;
+  return withoutInjectedBlocks(messageText(content)).trim() === "";
+}
+
+/**
  * Route a session's messages, deciding the mode on the first one.
  *
  * @param options - The bound scope and the agent namespace template.
@@ -330,6 +347,7 @@ export function createIngestRouter(options: Readonly<IngestRouterOptions>): Inge
         project,
       );
     }
+    if (onlyNotices(content)) return [];
     const routed: RoutedMessage[] = [];
     for (const segment of userSegments(messageText(content), openbot.channel)) {
       const profile = senderProfile(openbot.agentsDirectory, segment.senderId, segment.senderName);
