@@ -1,4 +1,4 @@
-import { registerOmpTools, type OmpRenderers } from "@agntn/tools/omp";
+import { registerOmpTools, terminalRows, type OmpRenderers } from "@agntn/tools/omp";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import {
   createMemoryTools,
@@ -25,7 +25,6 @@ import {
   MEMORY_TOOL_SYMBOLS,
   renderStatusLine,
   renderToolResult,
-  wrapCells,
 } from "../shared/tui.ts";
 import { memoryToolMeta } from "../shared/memory-tool-contract.ts";
 import { createTypedCommands, type TypedCommands } from "./typed-commands.ts";
@@ -35,13 +34,16 @@ import { createTypedCommands, type TypedCommands } from "./typed-commands.ts";
  *
  * @param line - One drawn line.
  * @param width - Cells the host gives it.
- * @returns {string[]} The rows.
+ * @returns {readonly string[]} The rows.
  */
-function indentedRows(line: string, width: number): string[] {
+function indentedRows(line: string, width: number): readonly string[] {
   const room = Math.max(1, Math.floor(width));
   const indent = /^ */u.exec(line)?.[0] ?? "";
-  if (indent.length >= room) return wrapCells(line.trimStart(), room);
-  return wrapCells(line.slice(indent.length), room - indent.length).map((row) => indent + row);
+  if (!indent) return terminalRows(line).render(room);
+  if (indent.length >= room) return terminalRows(line.trimStart()).render(room);
+  return terminalRows(line.slice(indent.length))
+    .render(room - indent.length)
+    .map((row) => indent + row);
 }
 
 /**
