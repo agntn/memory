@@ -166,7 +166,7 @@ describe("Pi execution errors", () => {
     [
       "memory_remember",
       { namespace: "test", profile: "agent", content: "synthetic", sessionId: "s-1" },
-      `${writeFailure}: ${networkCause}. Looking for it in session "s-1" failed too, so check memory_list before sending it again: ${readFailure}`,
+      `${writeFailure}: ${networkCause}. Session "s-1" doesn't settle it, so check memory_list before sending it again: ${readFailure}`,
       4,
     ],
     ["memory_recall", { namespace: "test", profile: "agent", query: "synthetic" }, readFailure, 3],

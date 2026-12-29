@@ -1238,8 +1238,9 @@ function landedNote(marks: readonly (WriteMarks | undefined)[]): string {
  * @param error - What the write threw.
  * @returns {boolean} True for a 5xx, a dropped connection or an unreadable 2xx answer.
  */
-function leavesDoubt(error: unknown): boolean {
-  const { statusCode } = (error ?? {}) as { statusCode?: unknown };
+function leavesDoubt(error: unknown): error is Error {
+  if (!(error instanceof Error)) return false;
+  const { statusCode } = error as { statusCode?: unknown };
   return mayHaveLanded(error) || (typeof statusCode === "number" && statusCode >= 500);
 }
 
@@ -1276,7 +1277,7 @@ async function sessionIdsSince(
  * @param profile - Profile that was written.
  * @param call - The write, its session and when it began.
  * @returns {Promise<Memory | undefined>} The record, or nothing once every listing lacked it.
- * @throws {unknown} When a listing fails or the last one names a record nobody can read.
+ * @throws {unknown} When a listing or read fails, or the content was there before this write.
  */
 async function landedRecord(
   profile: MemoryProfile,
@@ -1284,6 +1285,7 @@ async function landedRecord(
 ): Promise<Memory | undefined> {
   const others = new Set([call.replaces]);
   let unread: { error: unknown } | undefined;
+  let earlier: string | undefined;
   for (const wait of LANDED_WAITS_MS) {
     await delay(wait, call.signal);
     const listed = await sessionIdsSince(profile, call);
@@ -1291,12 +1293,17 @@ async function landedRecord(
     unread = undefined;
     for (const [id, reading] of await readMemories(profile, ids, { signal: call.signal })) {
       if ("error" in reading) unread = reading;
-      else if (reading.memory.content === call.write.content) return reading.memory;
-      else others.add(id);
+      else {
+        const same = reading.memory.content === call.write.content;
+        if (same && ulidTime(id) >= call.since) return reading.memory;
+        if (same) earlier = id;
+        others.add(id);
+      }
     }
   }
   if (unread !== undefined) throw unread.error;
-  return undefined;
+  if (earlier === undefined) return undefined;
+  throw new Error(`${quoteToolText(earlier)} holds the same content but is older than this write`);
 }
 
 /**
@@ -1305,7 +1312,7 @@ async function landedRecord(
  * @param profile - Profile to write.
  * @param call - The write and abort signal.
  * @returns {Promise<{ memory: Memory; landed?: true }>} The record, marked when a listing found it.
- * @throws {Error} The failure, with what the listings showed when there is a session to list.
+ * @throws {Error} The same failure, its message extended with what the session showed.
  */
 async function writeOnce(
   profile: MemoryProfile,
@@ -1318,18 +1325,19 @@ async function writeOnce(
   } catch (error) {
     const { sessionId } = write;
     if (typeof sessionId !== "string" || !leavesDoubt(error)) throw error;
-    const session = `session ${quoteToolText(sessionId)}`;
+    const session = `Session ${quoteToolText(sessionId)}`;
     let finding: string;
     try {
       const memory = await landedRecord(profile, { ...call, sessionId, since });
       if (memory !== undefined) return { memory, landed: true };
       const seconds = LANDED_WAITS_MS.reduce((sum, wait) => sum + wait, 0) / 1_000;
-      finding = `${LANDED_WAITS_MS.length} listings of ${session} over ${seconds} s didn't show it, so it can be sent again`;
+      finding = `${session} didn't show it in ${LANDED_WAITS_MS.length} listings over ${seconds} s, so it can be sent again`;
     } catch (lookup) {
       signal?.throwIfAborted();
-      finding = `Looking for it in ${session} failed too, so check memory_list before sending it again: ${toolErrorMessage(lookup)}`;
+      finding = `${session} doesn't settle it, so check memory_list before sending it again: ${toolErrorMessage(lookup)}`;
     }
-    throw new Error(withSentence(toolErrorMessage(error), finding), { cause: error });
+    error.message = withSentence(toolErrorMessage(error), finding);
+    throw error;
   }
 }
 

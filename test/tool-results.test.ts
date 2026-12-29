@@ -2451,15 +2451,21 @@ describe("failed write lookup", () => {
   type Failure = "stored" | "late" | "lost" | "dropped" | "refused";
   type Entry = Record<string, unknown>;
 
+  /* A ULID minted at that instant, ending with a name to recognize it by. */
+  function mintedAt(milliseconds: number, name: string): string {
+    const tail = name.toUpperCase().replaceAll("O", "0").padStart(16, "0");
+    return ulidAt(milliseconds).slice(0, 10) + tail;
+  }
+
   /* One profile. "lost" keeps nothing, and "late" lists the record from the second listing on. */
   class FakeProfile {
     listings = 0;
-    readonly id: string;
+    readonly name: string;
     readonly failure: Failure | undefined;
     records: Entry[];
 
-    constructor(id: string, failure: Failure | undefined, records: Entry[]) {
-      this.id = id;
+    constructor(name: string, failure: Failure | undefined, records: Entry[]) {
+      this.name = name;
       this.failure = failure;
       this.records = records;
     }
@@ -2474,7 +2480,8 @@ describe("failed write lookup", () => {
     remember(init: RequestInit | undefined): StubResponse {
       if (this.failure === "refused") return { failure: { status: 400, message: "refused" } };
       const sent = JSON.parse(String(init?.body)) as { content: string; sessionId?: string };
-      const memory = { ...memoryEntry(this.id, sent.sessionId ?? null), content: sent.content };
+      const id = mintedAt(Date.now(), this.name);
+      const memory = { ...memoryEntry(id, sent.sessionId ?? null), content: sent.content };
       if (this.failure !== "lost") this.records = [...this.records, memory];
       if (this.failure === "dropped") throw new TypeError("socket hang up");
       return this.failure === undefined
@@ -2517,7 +2524,7 @@ describe("failed write lookup", () => {
         .split(/(?<=^[^/]+\/[^/]+)\//);
       const profile =
         profiles.get(target) ??
-        new FakeProfile(`new-${target.split("/")[1]}`, failures[target], held[target] ?? []);
+        new FakeProfile(target.split("/")[1] ?? "", failures[target], held[target] ?? []);
       profiles.set(target, profile);
       calls.push(`${init?.method ?? "GET"} ${target} ${rest}`);
       if (rest === "memories") listings.push(url.searchParams);
@@ -2540,9 +2547,9 @@ describe("failed write lookup", () => {
 
       const result = (await settle(memoryToolExecutors.remember(params))) as MemoryToolResult;
 
-      expect(result.details).toMatchObject({ id: "new-project", landed: true });
+      expect(result.details).toMatchObject({ id: expect.stringMatching(/PR0JECT$/), landed: true });
       expect(records(result)).toEqual([
-        expect.objectContaining({ id: "new-project", landed: true }),
+        expect.objectContaining({ id: expect.stringMatching(/PR0JECT$/), landed: true }),
       ]);
       expect(textOf(result)).toContain(
         "answered this write with an error, but the record is there",
@@ -2563,12 +2570,34 @@ describe("failed write lookup", () => {
     const error = await settle(memoryToolExecutors.remember(params));
 
     expect((error as Error).message).toMatch(
-      /failed with 500.*: internal\. 3 listings of session "s-1" over 7 s didn't show it, so it can be sent again$/,
+      /failed with 500.*: internal\. Session "s-1" didn't show it in 3 listings over 7 s, so it can be sent again$/,
     );
+    expect(error).toMatchObject({ name: "MemoryServerError", statusCode: 500 });
     expect(writes(calls)).toHaveLength(1);
     expect(listings).toHaveLength(3);
     expect(calls.filter((call) => call.endsWith("memories/mem-other"))).toHaveLength(1);
   });
+
+  it.each(["lost", "stored"] as const)(
+    "tells an equal record from a moment earlier apart from a %s write",
+    async (mode) => {
+      const earlier = mintedAt(Date.now() - 5_000, "earlier");
+      stubService(
+        { "research/project": mode },
+        { "research/project": [{ ...memoryEntry(earlier, "s-1"), content: params.content }] },
+      );
+
+      const outcome = await settle(memoryToolExecutors.remember(params));
+
+      if (mode === "stored") {
+        expect((outcome as MemoryToolResult).details["id"]).toMatch(/PR0JECT$/);
+      } else {
+        expect((outcome as Error).message).toContain(
+          `check memory_list before sending it again: "${earlier}" holds the same content but is older than this write`,
+        );
+      }
+    },
+  );
 
   it.each([
     ["a write without a session", { "research/project": "stored" }, { sessionId: undefined }],
@@ -2590,7 +2619,7 @@ describe("failed write lookup", () => {
     const error = await settle(memoryToolExecutors.remember(params));
 
     expect((error as Error).message).toContain(
-      'Looking for it in session "s-1" failed too, so check memory_list before sending it again',
+      'Session "s-1" doesn\'t settle it, so check memory_list before sending it again',
     );
   });
 
@@ -2607,13 +2636,17 @@ describe("failed write lookup", () => {
     const [main, copy] = records<{ target: string; landed?: boolean }>(landed);
     expect(main).toMatchObject({ target: "research/project" });
     expect(main).not.toHaveProperty("landed");
-    expect(copy).toMatchObject({ target: "team/agent", id: "new-agent", landed: true });
+    expect(copy).toMatchObject({
+      target: "team/agent",
+      id: expect.stringMatching(/AGENT$/),
+      landed: true,
+    });
 
     calls.length = 0;
     const error = await settle(memoryToolExecutors.remember({ ...params, copies }));
     const { message } = error as Error;
-    expect(message).toContain('team/agent "new-agent", but 1 of 2 copies failed. team/other: ');
-    expect(message).toContain("didn't show it, so it can be sent again. Go by what each failure");
+    expect(message).toMatch(/team\/agent "\w+AGENT", but 1 of 2 copies failed\. team\/other: /);
+    expect(message).toContain("so it can be sent again. Go by what each failure");
     expect(message).not.toContain("Check memory_list in each failed profile");
     expect(writes(calls).toSorted()).toEqual([
       "POST research/project remember",
@@ -2634,7 +2667,7 @@ describe("failed write lookup", () => {
       oldMemoryId: "mem-old",
       oldMemoryDeleted: true,
       landed: true,
-      newMemory: { id: "new-project" },
+      newMemory: { id: expect.stringMatching(/PR0JECT$/) },
     });
     expect(writes(calls)).toHaveLength(1);
   });
@@ -2647,7 +2680,9 @@ describe("failed write lookup", () => {
       memoryToolExecutors.supersede({ ...params, oldMemoryId: "mem-old", query: "the fact" }),
     );
 
-    expect((error as Error).message).toContain("didn't show it, so it can be sent again");
+    expect((error as Error).message).toContain(
+      "didn't show it in 3 listings over 7 s, so it can be sent again",
+    );
     expect(calls.some((call) => call.startsWith("DELETE"))).toBe(false);
   });
 });
