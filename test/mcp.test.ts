@@ -1078,7 +1078,7 @@ describe("memory MCP server", () => {
     ]);
   });
 
-  it("reads one memory by memoryId and refuses memoryId next to memoryIds", async () => {
+  it("reads one memory by memoryId or a record's id and refuses competing ids", async () => {
     vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
     vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
     const urls: string[] = [];
@@ -1097,6 +1097,17 @@ describe("memory MCP server", () => {
       name: "memory_get",
       arguments: { ...scope, memoryId: "mem-1" },
     });
+    const copied = await client.callTool({
+      name: "memory_get",
+      arguments: { ...scope, id: "mem-1" },
+    });
+    for (const ids of [{ memoryId: "mem-2" }, { memoryIds: ["mem-2"] }]) {
+      const conflict = await client.callTool({
+        name: "memory_get",
+        arguments: { ...scope, id: "mem-1", ...ids },
+      });
+      expect(conflict.isError).toBe(true);
+    }
     const refusals = await Promise.all(
       [{ memoryId: "mem-1", memoryIds: ["mem-2"] }, {}].map((ids) =>
         client.callTool({ name: "memory_get", arguments: { ...scope, ...ids } }),
@@ -1108,7 +1119,9 @@ describe("memory MCP server", () => {
     expect(schema?.required).not.toContain("memoryIds");
     expect(read.isError).not.toBe(true);
     expect(read.content).toEqual([{ type: "text", text: expect.stringContaining('"id":"mem-1"') }]);
-    expect(urls).toEqual([expect.stringContaining("/profiles/agent/memories/mem-1")]);
+    expect(copied.content).toEqual(read.content);
+    const path = expect.stringContaining("/profiles/agent/memories/mem-1");
+    expect(urls).toEqual([path, path]);
     for (const refused of refusals) {
       expect(refused.isError).toBe(true);
       expect(refused.content).toEqual([

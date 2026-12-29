@@ -2,7 +2,10 @@ import { createMcpServer as createToolServer } from "@agntn/tools/mcp";
 import type { Server } from "@modelcontextprotocol/server";
 import { hostMemoryFields } from "../extensions/shared/memory-fields.ts";
 import { projectDirectory, projectRepository } from "../extensions/shared/memory-project-scope.ts";
-import { createMemoryTools } from "../extensions/shared/memory-tool-definitions.ts";
+import {
+  createMemoryTools,
+  prepareMemoryGet,
+} from "../extensions/shared/memory-tool-definitions.ts";
 import {
   claudeCodeMemorySessionId,
   configuredMemoryScope,
@@ -62,5 +65,6 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
       writeSession: (host) =>
         claudeCodeMemorySessionId() ?? grokMemorySessionId() ?? clientSessionId(host, cwd),
     }).map(({ output: _output, ...tool }) => tool),
+    { prepareArguments: { memory_get: prepareMemoryGet } },
   );
 }
