@@ -230,7 +230,8 @@ async function getProvider(
   if (binding !== undefined) {
     const memory = await loadMemory();
     memory.registerAll();
-    return memory.create<CloudflareMemoryOptions>("cloudflare", binding);
+    const options = binding.registry ? { ...binding, namespace } : binding;
+    return memory.create<CloudflareMemoryOptions>("cloudflare", options);
   }
   let providerPromise = providerPromises.get(namespace);
   if (!providerPromise) {
@@ -1383,6 +1384,34 @@ async function storeMemory(
   return { ...written, superseded };
 }
 
+/**
+ * The main write landed, but a registry failure stopped the rest of the call.
+ * @param error - What stopped the write.
+ * @param params - The original copy or supersession request.
+ * @returns {Promise<never>} Rejects with the missing steps, keeping the stored id.
+ */
+async function unfinishedWrite(
+  error: unknown,
+  params: Readonly<RememberParams | SupersedeParams>,
+): Promise<never> {
+  const { MemoryProfileRegistryError } = await loadMemory();
+  if (!(error instanceof MemoryProfileRegistryError) || error.memoryId === undefined) throw error;
+  let next: string;
+  if ("oldMemoryId" in params) {
+    next = `Then run memory_supersession_resume with oldMemoryId ${quoteToolText(params.oldMemoryId)} and replacementMemoryId ${quoteToolText(error.memoryId)}.`;
+    if (params.copies) next += " No copy was touched.";
+  } else {
+    if (!params.copies) throw error;
+    const targets = params.copies.map(memoryTarget).join(", ");
+    next = `No copy was written. Run memory_remember without copies once per missing profile: ${targets}. Don't repeat the main write.`;
+    if (params.copySource) {
+      const suffix = copySourceLine(memoryTarget(params), error.memoryId);
+      next += ` End each copy with ${JSON.stringify(suffix)}.`;
+    }
+  }
+  throw new Error(`${error.message} ${next}`, { cause: error });
+}
+
 /** What superseded one record, or why nobody knows. */
 type SuccessorReport = { readonly ids: readonly string[] } | { readonly unchecked: string };
 
@@ -2329,7 +2358,7 @@ export const memoryToolExecutors = {
       profileName: params.profile,
       binding,
       ...options,
-    });
+    }).catch((error: unknown) => unfinishedWrite(error, params));
     if (params.copies !== undefined) {
       const target = memoryTarget(params);
       return rememberCopies({ target, memory, ...marks }, params.copies, {
@@ -2375,7 +2404,7 @@ export const memoryToolExecutors = {
       replaces: params.oldMemoryId,
       report: params.reportSuperseded === true,
       ...options,
-    });
+    }).catch((error: unknown) => unfinishedWrite(error, params));
     const untouched = copies === undefined ? "" : " No copy was touched.";
     let done: MemoryToolResult;
     try {

@@ -1,6 +1,6 @@
-import type { D1Client } from "@agntn/databases/d1";
 import { MemoryInputError } from "../errors.ts";
 import type { AbortOptions } from "../types.ts";
+import { registrySchema, type RegistryDatabase } from "./cloudflare-registry-schema.ts";
 import {
   assertNamespaceName,
   assertProfileListOptions,
@@ -14,8 +14,6 @@ import {
 /** A directory of known names, not an access list. */
 export interface CloudflareProfileRegistry {
   readonly namespace: string;
-  /** Run once when setting up the database. */
-  readonly initialize: (options?: AbortOptions) => Promise<void>;
   /** Add a known name without opening the profile. */
   readonly register: (name: string, options?: AbortOptions) => Promise<void>;
   /** Drop the name only. The profile stays put. */
@@ -27,34 +25,34 @@ export interface CloudflareProfileRegistry {
 }
 
 /**
- * Keep one namespace's profile picker in D1.
+ * Keep one namespace's profile picker in D1. The first call applies pending migrations.
  * @param namespace - The namespace the binding serves.
  * @param db - `createD1(env.DB)` from `@agntn/databases/d1/binding`.
  * @returns {CloudflareProfileRegistry} The directory, without a database call.
  * @throws {MemoryInputError} For an invalid namespace or D1 client.
  */
-export function createCloudflareProfileRegistry(
+export function createCloudflareProfileRegistry<Statement>(
   namespace: string,
-  db: Readonly<Pick<D1Client, "all" | "run">>,
+  db: Readonly<RegistryDatabase<Statement>>,
 ): CloudflareProfileRegistry {
   assertNamespaceName(namespace);
-  if (typeof db?.all !== "function" || typeof db.run !== "function") {
-    throw new MemoryInputError("A profile registry needs a D1 client", { provider: "cloudflare" });
+  if (
+    typeof db?.all !== "function" ||
+    typeof db.run !== "function" ||
+    typeof db.prepare !== "function" ||
+    typeof db.batch !== "function"
+  ) {
+    throw new MemoryInputError("A profile registry needs a D1 client with batch support", {
+      provider: "cloudflare",
+    });
   }
+  const ready = registrySchema(db);
   return Object.freeze<CloudflareProfileRegistry>({
     namespace,
-    initialize: (options) =>
-      withCloudflareError(async () => {
-        options?.signal?.throwIfAborted();
-        await db.run(`CREATE TABLE IF NOT EXISTS agntn_memory_profiles (
-          namespace TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL,
-          PRIMARY KEY (namespace, name)
-        )`);
-      }),
     register: (name, options) =>
       withCloudflareError(async () => {
         assertProfileName(name);
-        options?.signal?.throwIfAborted();
+        await ready(options?.signal);
         await db.run(
           `INSERT INTO agntn_memory_profiles (namespace, name, created_at) VALUES (?, ?, ?)
            ON CONFLICT (namespace, name) DO NOTHING`,
@@ -64,7 +62,7 @@ export function createCloudflareProfileRegistry(
     unregister: (name, options) =>
       withCloudflareError(async () => {
         assertProfileName(name);
-        options?.signal?.throwIfAborted();
+        await ready(options?.signal);
         await db.run("DELETE FROM agntn_memory_profiles WHERE namespace = ? AND name = ?", [
           namespace,
           name,
@@ -75,7 +73,7 @@ export function createCloudflareProfileRegistry(
         assertProfileListOptions(options);
         if (options.cursor !== undefined) assertProfileName(options.cursor);
         const limit = options.limit ?? cloudflareMemoryLimits.profileListLimit;
-        options.signal?.throwIfAborted();
+        await ready(options.signal);
         const rows = await db.all<{ name: string; created_at: number }>(
           `SELECT name, created_at FROM agntn_memory_profiles
            WHERE namespace = ? AND name > ? ORDER BY name LIMIT ?`,

@@ -74,15 +74,18 @@ import { createD1 } from "@agntn/databases/d1/binding";
 import { CloudflareMemoryProvider, createCloudflareProfileRegistry } from "@agntn/memory";
 
 const registry = createCloudflareProfileRegistry("support", createD1(env.DB));
-await registry.initialize();
 await registry.register("alice");
 const provider = new CloudflareMemoryProvider({ binding: env.MEMORY, registry });
 const names = await provider.listProfiles?.();
 ```
 
-Run `initialize()` once and `register()` for profiles you already know. The list only includes registered names in `support`. It doesn't grant access. If your app always uses the same profile, skip D1.
+The first registry call applies the package's migrations in D1. Your app's migration history stays separate. If your app always uses the same profile, skip D1.
+
+Use `register()` for profiles you already know. The list only includes registered names in `support`. It doesn't grant access.
 
 `remember` and `ingest` add names. `deleteProfile` removes them. A `MemoryProfileRegistryError` means the binding succeeded. Retry the `register()` or `unregister()` call in the error, not the write.
+
+Don't delete a profile while writing to it. The binding and D1 can finish in different orders. If two requests race, call `register()` for a profile you kept or `unregister()` for one you deleted.
 
 ## Use with an agent
 

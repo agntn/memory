@@ -1,4 +1,5 @@
-import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { readMigrations } from "@agntn/databases";
 import { createD1 } from "@agntn/databases/d1/binding";
 import { expect, expectTypeOf, it, vi } from "vite-plus/test";
 import { ulidAt } from "../extensions/shared/memory-ids.ts";
@@ -18,11 +19,13 @@ import {
 
 /* The binding side of createD1. SQLite runs the registry's actual statements. */
 class Statement {
-  readonly query: StatementSync;
+  readonly db: DatabaseSync;
+  readonly sql: string;
   values: SQLInputValue[] = [];
 
-  constructor(query: StatementSync) {
-    this.query = query;
+  constructor(db: DatabaseSync, sql: string) {
+    this.db = db;
+    this.sql = sql;
   }
 
   bind(...values: SQLInputValue[]) {
@@ -30,25 +33,40 @@ class Statement {
     return this;
   }
 
-  async run() {
-    const { changes } = this.query.run(...this.values);
+  execute() {
+    const { changes } = this.db.prepare(this.sql).run(...this.values);
     return { meta: { changes: Number(changes) } };
   }
 
+  async run() {
+    return this.execute();
+  }
+
   async all<T>() {
-    return { results: this.query.all(...this.values) as T[] };
+    return { results: this.db.prepare(this.sql).all(...this.values) as T[] };
   }
 
   async first<T>() {
-    return (this.query.get(...this.values) as T | undefined) ?? null;
+    return (this.db.prepare(this.sql).get(...this.values) as T | undefined) ?? null;
   }
 }
 
 function directory(db: DatabaseSync, namespace = "support") {
-  return createCloudflareProfileRegistry(
-    namespace,
-    createD1({ prepare: (sql) => new Statement(db.prepare(sql)) }),
-  );
+  const client = createD1({
+    prepare: (sql) => new Statement(db, sql),
+    async batch(statements: readonly Statement[]) {
+      db.exec("BEGIN");
+      try {
+        const results = statements.map((statement) => statement.execute());
+        db.exec("COMMIT");
+        return results;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  });
+  return createCloudflareProfileRegistry(namespace, client);
 }
 
 const record: Memory = {
@@ -83,17 +101,66 @@ function worker() {
   return { binding, profile };
 }
 
+it("migrates once when two Workers start together, without touching the app's history", async () => {
+  using db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE d1_migrations (name TEXT PRIMARY KEY);
+    INSERT INTO d1_migrations VALUES ('0001_profiles.sql');
+    CREATE TABLE databases_migrations (name TEXT PRIMARY KEY);`);
+  const registry = directory(db);
+  const second = directory(db);
+  await Promise.all([
+    registry.register("alice"),
+    registry.register("bob"),
+    second.register("carol"),
+  ]);
+  const history = db.prepare("SELECT name, checksum FROM agntn_memory_migrations ORDER BY name");
+  expect(history.all()).toEqual(
+    (await readMigrations()).map(({ name, checksum }) => ({ name, checksum })),
+  );
+  expect(db.prepare("SELECT * FROM d1_migrations").all()).toEqual([{ name: "0001_profiles.sql" }]);
+  expect(db.prepare("SELECT * FROM databases_migrations").all()).toEqual([]);
+  db.exec("PRAGMA query_only = ON");
+  const { profiles } = await directory(db).listProfiles();
+  expect(profiles.map(({ name }) => name)).toEqual(["alice", "bob", "carol"]);
+});
+
+it("keeps existing names and refuses to overwrite a different migration", async () => {
+  using db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE agntn_memory_profiles (
+    namespace TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY (namespace, name)
+  );
+  INSERT INTO agntn_memory_profiles VALUES ('support', 'alice', 1000)`);
+  expect(await directory(db).listProfiles()).toEqual({
+    profiles: [{ name: "alice", createdAt: new Date(1000) }],
+  });
+  db.exec("UPDATE agntn_memory_migrations SET checksum = 'changed'");
+  await expect(directory(db).unregister("alice")).rejects.toThrow("changed after it was applied");
+  expect(db.prepare("SELECT name FROM agntn_memory_profiles").all()).toEqual([{ name: "alice" }]);
+});
+
+it("rolls a failed migration back and retries on the next registry call", async () => {
+  using db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE app (id INTEGER); CREATE INDEX agntn_memory_profiles ON app (id)");
+  const registry = directory(db);
+  await expect(registry.unregister("alice")).rejects.toThrow("index");
+  expect(
+    db.prepare("SELECT name FROM sqlite_schema WHERE name = 'agntn_memory_migrations'").get(),
+  ).toBeUndefined();
+  db.exec("DROP INDEX agntn_memory_profiles");
+  await registry.unregister("alice");
+  expect(await registry.listProfiles()).toEqual({ profiles: [] });
+});
+
 it("lists only registered names, even when two namespaces share a D1 database", async () => {
   using db = new DatabaseSync(":memory:");
   const registry = directory(db);
   const other = directory(db, "billing");
   const { binding } = worker();
   const provider = new CloudflareMemoryProvider({ binding, registry });
-  await registry.initialize();
   expect(provider.capabilities.listProfiles).toBe(true);
   expect(await provider.listProfiles?.()).toEqual([]);
   await registry.register("bob");
-  await other.initialize();
   await other.register("alice");
   await other.register("carol");
   await registry.register("alice");
@@ -120,7 +187,6 @@ it("drains a second page without reopening profiles", async () => {
   const registry = directory(db);
   const { binding } = worker();
   const provider = new CloudflareMemoryProvider({ binding, registry });
-  await registry.initialize();
   const names = Array.from({ length: 501 }, (_, i) => `user-${1000 + i}`);
   for (const name of names) await registry.register(name);
   expect(await provider.listProfiles?.()).toEqual(names);
@@ -130,7 +196,6 @@ it("drains a second page without reopening profiles", async () => {
 it("registers successful writes, not opens, reads or failed binding calls", async () => {
   using db = new DatabaseSync(":memory:");
   const registry = directory(db);
-  await registry.initialize();
   const { binding, profile } = worker();
   const provider = new CloudflareMemoryProvider({ binding, registry });
   const alice = await provider.getProfile("alice");
@@ -165,8 +230,12 @@ it("rejects invalid scope and page input before D1 and honors cancellation", asy
     Reflect.apply(createCloudflareProfileRegistry, undefined, ["support", db]);
   }).toThrow("needs a D1 client");
   const registry = directory(db);
-  const mismatched = { binding: worker().binding, namespace: "billing", registry };
-  expect(() => new CloudflareMemoryProvider(mismatched)).toThrow("must match");
+  const bindingForBilling = worker().binding;
+  expect(
+    () =>
+      new CloudflareMemoryProvider({ binding: bindingForBilling, namespace: "billing", registry }),
+  ).toThrow("must match");
+  expect(bindingForBilling.getProfile).not.toHaveBeenCalled();
   expect(() => {
     Reflect.construct(CloudflareMemoryProvider, [{ namespace: "support", registry }]);
   }).toThrow("needs a Workers binding");
@@ -175,8 +244,8 @@ it("rejects invalid scope and page input before D1 and honors cancellation", asy
   await expect(registry.listProfiles({ limit: 501 })).rejects.toThrow(MemoryInputError);
   await expect(registry.listProfiles({ cursor: "bad/name" })).rejects.toThrow(MemoryInputError);
   const signal = AbortSignal.abort(new Error("cancelled"));
-  await expect(registry.initialize({ signal })).rejects.toThrow("cancelled");
-  await registry.initialize();
+  await expect(registry.listProfiles({ signal })).rejects.toThrow("cancelled");
+  expect(db.prepare("SELECT name FROM sqlite_schema").all()).toEqual([]);
   const { binding, profile } = worker();
   const provider = new CloudflareMemoryProvider({ binding, registry });
   await expect(provider.listProfiles?.({ signal })).rejects.toThrow("cancelled");
@@ -196,6 +265,7 @@ it("rejects invalid scope and page input before D1 and honors cancellation", asy
 
 it("reports the committed operation when D1 fails, without replaying it", async () => {
   using db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA query_only = ON");
   const registry = directory(db);
   const { binding, profile } = worker();
   const provider = new CloudflareMemoryProvider({ binding, registry });
@@ -223,6 +293,7 @@ it("reports the committed operation when D1 fails, without replaying it", async 
 
 it("registers a write confirmed by a session lookup after the binding lost its answer", async () => {
   using db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA query_only = ON");
   const registry = directory(db);
   const { profile, binding: original } = worker();
   let stored = record;
@@ -249,7 +320,7 @@ it("registers a write confirmed by a session lookup after the binding lost its a
     cause: { operation: "register", memoryId: stored.id },
   });
   expect(remember).toHaveBeenCalledTimes(1);
-  await registry.initialize();
+  db.exec("PRAGMA query_only = OFF");
   const bob = createMemoryAiTools({ ...options, profile: "bob" });
   const result = (await bob.memory_remember.execute!(input, call)) as { text: string };
   expect(result.text).toContain("landed:");
@@ -257,8 +328,87 @@ it("registers a write confirmed by a session lookup after the binding lost its a
   expect(remember).toHaveBeenCalledTimes(2);
 });
 
+it("explains how to finish copies and supersession when only registration failed", async () => {
+  using db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA query_only = ON");
+  const registry = directory(db);
+  const { binding, profile } = worker();
+  const tools = createMemoryAiTools({ namespace: "support", profile: "alice", binding, registry });
+  const call = { toolCallId: "partial", messages: [], context: {} };
+  const team = { namespace: "support", profile: "team" };
+  const failed = tools.memory_remember.execute!(
+    { content: "Remember this", copies: [team], copySource: true },
+    call,
+  );
+  await expect(failed).rejects.toThrow('Stored memory "new" in support/alice');
+  await expect(failed).rejects.toThrow(
+    "No copy was written. Run memory_remember without copies once per missing profile: support/team",
+  );
+  await expect(failed).rejects.toThrow(
+    JSON.stringify('\n\nCopied from memory "new" in support/alice.'),
+  );
+  const replacement = tools.memory_supersede.execute!(
+    {
+      oldMemoryId: "old",
+      content: "Revised",
+      query: "window",
+      copies: [{ ...team, oldMemoryId: "other" }],
+    },
+    call,
+  );
+  await expect(replacement).rejects.toThrow(
+    'memory_supersession_resume with oldMemoryId "old" and replacementMemoryId "new". No copy was touched.',
+  );
+  expect(profile.remember).toHaveBeenCalledTimes(2);
+  expect(profile.delete).not.toHaveBeenCalled();
+});
+
+it("repairs a reused migration target before deleting the source, without a second write", async () => {
+  using db = new DatabaseSync(":memory:");
+  const registry = directory(db);
+  const { profile, binding } = worker();
+  const stored = { ...record, id: "new" };
+  const records: Memory[] = [];
+  const remember = vi.fn(async () => {
+    records.push(stored);
+    throw new MemoryNetworkError("lost answer");
+  });
+  const target = {
+    ...profile,
+    remember,
+    list: async () => ({ memories: records }),
+    get: async () => stored,
+  };
+  const provider = new CloudflareMemoryProvider({
+    binding: {
+      ...binding,
+      getProfile: async (name) => (name === "target" ? target : binding.getProfile(name)),
+    },
+    registry,
+  });
+  const route = {
+    from: await provider.getProfile("source"),
+    to: await provider.getProfile("target"),
+  };
+  await expect(migrateMemories(route)).rejects.toThrow("lost answer");
+  db.exec("PRAGMA query_only = ON");
+  const memories = [{ from: "old", to: "new", skipped: true, superseded: false }];
+  await expect(migrateMemories(route)).rejects.toMatchObject({
+    memories,
+    deleted: 0,
+    cause: { operation: "register" },
+  });
+  expect(profile.delete).not.toHaveBeenCalled();
+  db.exec("PRAGMA query_only = OFF");
+  expect(await migrateMemories(route)).toEqual({ listed: 1, memories, deleted: 1 });
+  expect(await provider.listProfiles?.()).toEqual(["target"]);
+  expect(remember).toHaveBeenCalledTimes(1);
+  expect(profile.delete).toHaveBeenCalledTimes(1);
+});
+
 it("keeps the migration id map and source when only registration fails", async () => {
   using db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA query_only = ON");
   const registry = directory(db);
   const { binding, profile } = worker();
   const provider = new CloudflareMemoryProvider({ binding, registry });
@@ -273,7 +423,7 @@ it("keeps the migration id map and source when only registration fails", async (
     cause: { operation: "register" },
   });
   expect(profile.delete).not.toHaveBeenCalled();
-  await registry.initialize();
+  db.exec("PRAGMA query_only = OFF");
   const other = await provider.getProfile("other");
   expect(await migrateMemories({ from: route.from, to: other })).toEqual({
     listed: 1,
@@ -286,7 +436,6 @@ it("keeps the migration id map and source when only registration fails", async (
 it("lists binding writes and copies over AI and HTTP without crossing the lock or namespace", async () => {
   using db = new DatabaseSync(":memory:");
   const registry = directory(db);
-  await registry.initialize();
   const { binding } = worker();
   const options = { binding, registry, namespace: "support", profile: "alice" };
   const tools = createMemoryAiTools(options);

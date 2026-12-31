@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineBuildConfig } from "obuild/config";
+import { registryMigrations } from "./migrations/index.ts";
 
 export default defineBuildConfig({
   entries: [
@@ -10,8 +11,13 @@ export default defineBuildConfig({
       /** No source maps: obuild's comment stripping leaves them blaming the wrong lines. */
       dts: { sourcemap: false },
       rolldown: {
-        /** A deployed Worker has no `import.meta.url` to probe a checkout with. */
-        transform: { define: { "import.meta.bundled": "true" } },
+        /** A deployed Worker has neither a checkout nor a migrations directory. */
+        transform: {
+          define: {
+            "import.meta.bundled": "true",
+            MEMORY_REGISTRY_MIGRATIONS: JSON.stringify(registryMigrations),
+          },
+        },
         resolve: {
           /** The executors load the package by name, and in here that name is the root entry. */
           alias: { "@agntn/memory": fileURLToPath(new URL("src/index.ts", import.meta.url)) },

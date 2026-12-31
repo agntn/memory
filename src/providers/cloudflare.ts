@@ -11,7 +11,7 @@ import {
   normalizeMemoryError,
 } from "../errors.ts";
 import type { CredentialSource } from "@agntn/credentials";
-import { MemoryProfile, MemoryProvider } from "../memory.ts";
+import { confirmStoredProfile, MemoryProfile, MemoryProvider } from "../memory.ts";
 import { isUnknownRecord } from "../type-guards.ts";
 import type { CloudflareProfileRegistry } from "./cloudflare-registry.ts";
 import type {
@@ -947,7 +947,7 @@ async function listProfileNames(
   return names;
 }
 
-function assertRegistry(registry: CloudflareProfileRegistry, namespace: unknown): void {
+function assertRegistry(registry: CloudflareProfileRegistry, namespace?: string): void {
   if (
     !isUnknownRecord(registry) ||
     typeof registry.register !== "function" ||
@@ -1007,6 +1007,9 @@ class CloudflareBindingProfile extends MemoryProfile implements CloudflareMemory
     this.profile = profile;
     this.name = name;
     this.registry = registry;
+    if (registry) {
+      confirmStoredProfile.set(this, (memoryId) => syncProfile(registry, name, { memoryId }));
+    }
   }
 
   override ingest(
@@ -1305,9 +1308,10 @@ export class CloudflareMemoryProvider extends MemoryProvider {
   private readonly transport: CloudflareBindingOptions | CloudflareHttpTransport;
 
   /**
+   * A binding doesn't report its namespace. When the app supplies one, it must match the registry.
    * @param options - A Workers binding, or a namespace over HTTP with optional account and token.
    */
-  constructor(options: CloudflareMemoryOptions) {
+  constructor(options: Readonly<CloudflareMemoryOptions & { namespace?: string }>) {
     super();
     if (!isUnknownRecord(options)) {
       throw new MemoryInputError("Cloudflare provider options must be an object", {
