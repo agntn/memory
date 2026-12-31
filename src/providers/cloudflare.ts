@@ -3,6 +3,7 @@ import {
   MemoryError,
   MemoryHttpError,
   MemoryInputError,
+  MemoryProfileRegistryError,
   MemoryNotFoundError,
   MemoryRateLimitError,
   MemoryServerError,
@@ -12,6 +13,7 @@ import {
 import type { CredentialSource } from "@agntn/credentials";
 import { MemoryProfile, MemoryProvider } from "../memory.ts";
 import { isUnknownRecord } from "../type-guards.ts";
+import type { CloudflareProfileRegistry } from "./cloudflare-registry.ts";
 import type {
   AbortOptions,
   IngestOptions,
@@ -71,6 +73,8 @@ export interface CloudflareMemoryProfile extends MemoryProfile {
 
 export interface CloudflareBindingOptions {
   binding: AgentMemoryNamespaceBinding;
+  /** A registry for the namespace this binding serves. */
+  registry?: CloudflareProfileRegistry;
 }
 
 /** A field left out comes from the environment or the cf login on each request, as in the tools. */
@@ -82,6 +86,7 @@ export interface CloudflareAccountOptions {
 
 export interface CloudflareHttpOptions extends CloudflareAccountOptions {
   namespace: string;
+  registry?: never;
 }
 
 export interface CloudflareNamespace {
@@ -180,8 +185,8 @@ const bindingCapabilities: Readonly<MemoryCapabilities> = Object.freeze({
   listProfiles: false,
 });
 
-/** The HTTP API lists the profiles of a namespace; the Workers binding has no such call. */
-const httpCapabilities: Readonly<MemoryCapabilities> = Object.freeze({
+/** HTTP lists service profiles. A Worker can list registered names. */
+const listingCapabilities: Readonly<MemoryCapabilities> = Object.freeze({
   ...bindingCapabilities,
   listProfiles: true,
 });
@@ -247,7 +252,7 @@ function assertMemoryContent(content: string): void {
   assertByteLength(content, "Memory content", MAX_MEMORY_CONTENT_BYTES);
 }
 
-function assertNamespaceName(namespace: string): void {
+export function assertNamespaceName(namespace: string): void {
   assertString(namespace, "Namespace", MAX_NAMESPACE_NAME_CHARACTERS);
   if (!NAMESPACE_NAME_PATTERN.test(namespace)) {
     throw new MemoryInputError(
@@ -258,7 +263,7 @@ function assertNamespaceName(namespace: string): void {
 }
 
 /* Profile names carry the same charset rule as namespaces; the service rejects the rest with 400. */
-function assertProfileName(profileName: string): void {
+export function assertProfileName(profileName: string): void {
   assertString(profileName, "Profile name", MAX_PROFILE_NAME_CHARACTERS);
   if (!NAMESPACE_NAME_PATTERN.test(profileName)) {
     throw new MemoryInputError(
@@ -296,7 +301,7 @@ function assertNamespaceListOptions(options: CloudflareNamespaceListOptions): vo
   }
 }
 
-function assertProfileListOptions(options: CloudflareProfileListOptions): void {
+export function assertProfileListOptions(options: CloudflareProfileListOptions): void {
   assertListLimit(options.limit, MAX_PROFILE_LIST_LIMIT);
   if (options.cursor !== undefined) assertString(options.cursor, "Profile cursor");
 }
@@ -396,7 +401,7 @@ function collectMessages(messages: Iterable<Readonly<MemoryMessage>>): MemoryMes
   return collected;
 }
 
-async function withCloudflareError<T>(operation: () => Promise<T>): Promise<T> {
+export async function withCloudflareError<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation();
   } catch (error) {
@@ -921,23 +926,14 @@ async function requestProfilePage(
   };
 }
 
-/*
- * Enumerate every profile name in the namespace an HTTP provider is bound to.
- *
- * The contract returns names alone while the service pages at 500, so the pages
- * are drained here. A page that hands back the cursor it was asked with would
- * never end, so it is reported as a malformed response instead.
- */
-async function listHttpProfiles(
-  account: CloudflareAccount,
-  namespace: string,
+async function listProfileNames(
+  list: (options: CloudflareProfileListOptions) => Promise<CloudflareProfileListResult>,
   abort: AbortOptions,
 ): Promise<string[]> {
-  const client = new CloudflareHttpClient(account, profilesPath(namespace));
   const names: string[] = [];
   let cursor: string | undefined;
   do {
-    const page = await requestProfilePage(client, "", {
+    const page = await list({
       limit: MAX_PROFILE_LIST_LIMIT,
       ...(cursor === undefined ? {} : { cursor }),
       signal: abort.signal,
@@ -951,6 +947,44 @@ async function listHttpProfiles(
   return names;
 }
 
+function assertRegistry(registry: CloudflareProfileRegistry, namespace: unknown): void {
+  if (
+    !isUnknownRecord(registry) ||
+    typeof registry.register !== "function" ||
+    typeof registry.unregister !== "function" ||
+    typeof registry.listProfiles !== "function"
+  ) {
+    throw new MemoryInputError("Cloudflare profile registry is invalid", {
+      provider: "cloudflare",
+    });
+  }
+  assertNamespaceName(registry.namespace);
+  if (namespace !== undefined && registry.namespace !== namespace) {
+    throw new MemoryInputError("The profile registry must match the binding's namespace", {
+      provider: "cloudflare",
+    });
+  }
+}
+
+async function syncProfile(
+  registry: CloudflareProfileRegistry,
+  profile: string,
+  change: "ingest" | "delete" | { readonly memoryId: string },
+): Promise<void> {
+  const operation = change === "delete" ? "unregister" : "register";
+  try {
+    await registry[operation](profile);
+  } catch (cause) {
+    throw new MemoryProfileRegistryError({
+      namespace: registry.namespace,
+      profile,
+      operation,
+      memoryId: typeof change === "object" ? change.memoryId : undefined,
+      cause,
+    });
+  }
+}
+
 /**
  * Profile backed by a Workers binding.
  *
@@ -961,10 +995,18 @@ async function listHttpProfiles(
  */
 class CloudflareBindingProfile extends MemoryProfile implements CloudflareMemoryProfile {
   private readonly profile: AgentMemoryProfileBinding;
+  private readonly name: string;
+  private readonly registry?: CloudflareProfileRegistry;
 
-  constructor(profile: AgentMemoryProfileBinding) {
+  constructor(
+    profile: AgentMemoryProfileBinding,
+    name: string,
+    registry?: CloudflareProfileRegistry,
+  ) {
     super();
     this.profile = profile;
+    this.name = name;
+    this.registry = registry;
   }
 
   override ingest(
@@ -973,18 +1015,21 @@ class CloudflareBindingProfile extends MemoryProfile implements CloudflareMemory
   ): Promise<void> {
     const collected = collectMessages(messages);
     assertSessionId(options.sessionId);
-    return withCloudflareError(() => {
+    return withCloudflareError(async () => {
       options.signal?.throwIfAborted();
-      return this.profile.ingest(collected, withoutSignal(options));
+      await this.profile.ingest(collected, withoutSignal(options));
+      if (this.registry) await syncProfile(this.registry, this.name, "ingest");
     });
   }
 
   override remember(memory: RememberInput, options: AbortOptions = {}): Promise<Memory> {
     assertMemoryContent(memory.content);
     assertSessionId(memory.sessionId);
-    return withCloudflareError(() => {
+    return withCloudflareError(async () => {
       options.signal?.throwIfAborted();
-      return this.profile.remember(memory);
+      const stored = await this.profile.remember(memory);
+      if (this.registry) await syncProfile(this.registry, this.name, { memoryId: stored.id });
+      return stored;
     });
   }
 
@@ -1277,22 +1322,30 @@ export class CloudflareMemoryProvider extends MemoryProvider {
       ) {
         throw new MemoryInputError("Cloudflare binding is invalid", { provider: "cloudflare" });
       }
-      this.transport = options;
-      this.capabilities = bindingCapabilities;
+      const { binding, registry } = options;
+      this.transport = { binding, registry };
+      this.capabilities = registry === undefined ? bindingCapabilities : listingCapabilities;
+      if (registry !== undefined) {
+        assertRegistry(registry, options.namespace);
+        this.listProfiles = (abort = {}) =>
+          listProfileNames((page) => registry.listProfiles(page), abort);
+      }
       return;
+    }
+    if (options.registry !== undefined) {
+      throw new MemoryInputError("A profile registry needs a Workers binding", {
+        provider: "cloudflare",
+      });
     }
     assertAccountOptions(options);
     assertNamespaceName(options.namespace);
     const transport = { account: new CloudflareAccount(options), namespace: options.namespace };
     this.transport = transport;
-    this.capabilities = httpCapabilities;
-    /*
-     * The Workers binding has no profile listing, so the method is attached
-     * to an HTTP provider only and stays absent on a binding-backed one
-     * instead of failing at call time.
-     */
-    this.listProfiles = (abort = {}) =>
-      listHttpProfiles(transport.account, transport.namespace, abort);
+    this.capabilities = listingCapabilities;
+    this.listProfiles = (abort = {}) => {
+      const client = new CloudflareHttpClient(transport.account, profilesPath(transport.namespace));
+      return listProfileNames((page) => requestProfilePage(client, "", page), abort);
+    };
   }
 
   override async getProfile(profileName: string): Promise<CloudflareMemoryProfile> {
@@ -1300,7 +1353,7 @@ export class CloudflareMemoryProvider extends MemoryProvider {
     const transport = this.transport;
     if ("binding" in transport) {
       const profile = await withCloudflareError(() => transport.binding.getProfile(profileName));
-      return new CloudflareBindingProfile(profile);
+      return new CloudflareBindingProfile(profile, profileName, transport.registry);
     }
     return new CloudflareHttpProfile(
       new CloudflareHttpClient(transport.account, profilePath(transport.namespace, profileName)),
@@ -1313,6 +1366,7 @@ export class CloudflareMemoryProvider extends MemoryProvider {
     if ("binding" in transport) {
       abort.signal?.throwIfAborted();
       await withCloudflareError(() => transport.binding.deleteProfile(profileName));
+      if (transport.registry) await syncProfile(transport.registry, profileName, "delete");
       return;
     }
     await new CloudflareHttpClient(

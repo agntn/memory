@@ -16,7 +16,7 @@ The CLI's `src/` import graph needs no devDependencies at runtime. A checkout in
 
 ## The library contract
 
-A provider exposes only what its API supports. No optimistic capabilities. Cloudflare over HTTP lists profiles, but the Workers binding can't, so its capability says no.
+A provider exposes only what it can do. No optimistic capabilities. Cloudflare over HTTP lists profiles. A Workers binding needs a profile registry for that.
 
 Every operation takes an `AbortSignal`. A transport that can't interrupt itself, such as the Workers binding, checks it at the call boundary. Never put the signal in a request body.
 
@@ -41,7 +41,9 @@ Tell callers what they can't control:
 - Extraction is asynchronous. Recall can lag behind a durable write.
 - Cascade deletes report nothing on their own.
 
-`memory_supersede` isn't atomic. It writes the replacement and reads it exactly. If the old id's `updatedAt` moved to the replacement's `createdAt`, Cloudflare already superseded it, and the call stops there: no recall poll, no delete. Otherwise it waits for recall to find the replacement, reads the old id once more and only then deletes it. `memory_supersession_resume` repeats the checks from an existing replacement id.
+`memory_supersede` isn't atomic. It writes the replacement and reads it exactly. If the old id's `updatedAt` moved to the replacement's `createdAt`, Cloudflare already superseded it. The call stops there. No recall poll, no delete.
+
+Otherwise it waits for recall to find the replacement, reads the old id once more and only then deletes it. `memory_supersession_resume` repeats the checks from an existing replacement id.
 
 A failed check never deletes the old record. A failure reports both ids, so the replacement can be cleaned up.
 

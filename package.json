@@ -69,6 +69,7 @@
     "@modelcontextprotocol/server": "catalog:deps"
   },
   "devDependencies": {
+    "@agntn/databases": "catalog:dev",
     "@agntn/ox": "catalog:dev",
     "@earendil-works/pi-coding-agent": "catalog:dev",
     "@earendil-works/pi-tui": "catalog:dev",

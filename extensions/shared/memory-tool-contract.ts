@@ -95,6 +95,9 @@ export const RECALL_RELEVANCE_FLOOR_TEXT = `${RECALL_RELEVANCE_FLOOR * 100}% of 
 /** Significant digits of the score on a candidate line; the line order carries the rank, the raw double spells out to 17. */
 export const RECALL_SCORE_DIGITS = 3;
 
+export const REGISTERED_PROFILE_LIST_DESCRIPTION =
+  "List only the profiles registered in this binding's namespace, without opening them. createdAt is when the name was registered. Pass the returned cursor while hasMore is true.";
+
 /**
  * Names and descriptions every tool surface shares: MCP, Pi, OMP, the CLI and the AI SDK.
  *

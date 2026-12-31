@@ -1,4 +1,4 @@
-import { MemoryInputError, MemoryMigrationError } from "./errors.ts";
+import { MemoryInputError, MemoryMigrationError, MemoryProfileRegistryError } from "./errors.ts";
 import type { MemoryProfile } from "./memory.ts";
 import type { AbortOptions, Memory, MemoryListEntry, MigratedMemory } from "./types.ts";
 
@@ -502,9 +502,12 @@ async function writeAll(
           { signal: state.signal },
         ));
       ids.set(source.id, record.id);
-      const content = found?.content ?? written;
+      const content = found === undefined ? written : found.content;
       moves.push({ source, content, to: record.id, skipped: found !== undefined });
     } catch (error) {
+      if (error instanceof MemoryProfileRegistryError && error.memoryId !== undefined) {
+        moves.push({ source, content: written, to: error.memoryId, skipped: false });
+      }
       throw stopped(error, { memoryId: source.id, memories: migrated(moves), deleted: 0 });
     }
   }

@@ -6,7 +6,11 @@ import {
   type ToolEffect,
   ToolInputError,
 } from "@agntn/tools";
-import type { AbortOptions, AgentMemoryNamespaceBinding } from "@agntn/memory";
+import type {
+  AbortOptions,
+  AgentMemoryNamespaceBinding,
+  CloudflareProfileRegistry,
+} from "@agntn/memory";
 import {
   createLockedMemoryToolSchemas,
   createOperationalMemoryToolSchemas,
@@ -34,6 +38,7 @@ import {
   DEFAULT_TOOL_RECALL_VISIBILITY_TIMEOUT_SECONDS,
   memoryToolMeta,
   memoryToolProgress,
+  REGISTERED_PROFILE_LIST_DESCRIPTION,
   SESSIONLESS_WRITE_NOTE,
 } from "./memory-tool-contract.ts";
 import type * as MemoryTools from "./memory-tools.ts";
@@ -52,7 +57,7 @@ const administrationToolNames = [
   "memory_profile_delete",
 ] as const satisfies readonly MemoryToolName[];
 
-/** Tools only the HTTP API can serve. */
+/** Tools a bare Workers binding can't serve. */
 const accountToolNames = [
   "memory_namespace_list",
   "memory_namespace_get",
@@ -80,6 +85,7 @@ export interface MemoryToolOptions {
   readonly locked?: boolean;
   /** Workers binding for `scope`'s namespace, used instead of HTTP. */
   readonly binding?: AgentMemoryNamespaceBinding;
+  readonly registry?: CloudflareProfileRegistry;
   /** Lines every written memory ends with, so provenance doesn't depend on the model remembering it. */
   readonly fields?: MemoryFields;
   /** The `owner/repo` a write's `repository` field names, read from the call's `host`. */
@@ -366,7 +372,10 @@ async function runMemoryTool(
   try {
     tools = await loadExecutors();
     const options: AbortOptions = { signal: context.signal };
-    const bound = surface.binding === undefined ? [] : [surface.binding];
+    const bound =
+      surface.binding === undefined
+        ? []
+        : [{ binding: surface.binding, registry: surface.registry }];
     const result = await tools.memoryToolExecutors[spec.operation](
       params as never,
       options,
@@ -435,7 +444,10 @@ function memoryToolSpecs(options: MemoryToolOptions): readonly MemoryToolSpec[] 
       input: profileListParameters,
       effect: "read",
       reach: "none",
-      snippet: "List the profiles one Agent Memory namespace holds.",
+      snippet:
+        options.registry === undefined
+          ? "List the profiles one Agent Memory namespace holds."
+          : "List registered profiles in the bound namespace.",
       guidelines: ["Use cursor to page through results."],
       operation: "listProfiles",
     },
@@ -585,12 +597,21 @@ function memoryToolSpecs(options: MemoryToolOptions): readonly MemoryToolSpec[] 
   ];
 }
 
+function hasProfileRegistry(options: MemoryToolOptions): boolean {
+  const { registry, binding, scope } = options;
+  if (registry === undefined) return false;
+  if (binding === undefined || registry.namespace !== scope?.namespace) {
+    throw new Error("The profile registry must match the Workers binding's namespace");
+  }
+  return true;
+}
+
 /**
  * Every memory tool as one `@agntn/tools` definition, for every surface from MCP to the AI SDK.
  *
  * @param options - Scope and session binding of the surface serving them.
  * @returns {readonly ToolDefinition[]} The definitions the surface can serve, in listing order.
- * @throws {Error} When locked or bound without a scope.
+ * @throws {Error} For a missing scope or mismatched registry.
  */
 export function createMemoryTools(options: MemoryToolOptions = {}): readonly ToolDefinition[] {
   const locked = options.locked === true;
@@ -601,14 +622,20 @@ export function createMemoryTools(options: MemoryToolOptions = {}): readonly Too
   if (bound && options.scope === undefined) {
     throw new Error("Memory tools over a Workers binding need the namespace it serves");
   }
-  const specs = memoryToolSpecs(options).filter(
-    (spec) => !(locked && spec.reach === "none") && !(bound && accountTools.has(spec.name)),
-  );
+  const registered = hasProfileRegistry(options);
+  const specs = memoryToolSpecs(options).filter((spec) => {
+    if (locked && spec.reach === "none") return false;
+    if (registered && spec.name === "memory_profile_list") return true;
+    return !bound || !accountTools.has(spec.name);
+  });
   return specs.map((spec) =>
     defineTool({
       name: spec.name,
       title: memoryToolMeta[spec.name].label,
-      description: memoryToolMeta[spec.name].description,
+      description:
+        registered && spec.name === "memory_profile_list"
+          ? REGISTERED_PROFILE_LIST_DESCRIPTION
+          : memoryToolMeta[spec.name].description,
       snippet: spec.snippet,
       guidelines: spec.guidelines,
       effect: spec.effect,

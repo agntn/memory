@@ -13,6 +13,10 @@ export {
   cloudflareMemoryFactory,
   cloudflareMemoryLimits,
 } from "./cloudflare.ts";
+export {
+  createCloudflareProfileRegistry,
+  type CloudflareProfileRegistry,
+} from "./cloudflare-registry.ts";
 export { MnemopiMemoryProfile, MnemopiMemoryProvider, mnemopiMemoryFactory } from "./mnemopi.ts";
 export type { MnemopiClient, MnemopiMemoryOptions } from "./mnemopi.ts";
 export type {

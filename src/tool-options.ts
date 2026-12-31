@@ -6,6 +6,7 @@ import { parseMemoryFields } from "../extensions/shared/memory-fields.ts";
 import { validateMemoryScope } from "../extensions/shared/memory-scope.ts";
 import { MAX_TOOL_SESSION_ID_CHARACTERS } from "../extensions/shared/memory-tool-contract.ts";
 import type { AgentMemoryNamespaceBinding } from "./providers/cloudflare.ts";
+import type { CloudflareProfileRegistry } from "./providers/cloudflare-registry.ts";
 
 /** The surface an error names. */
 export type MemoryToolSurface = "AI" | "HTTP";
@@ -36,6 +37,7 @@ export interface BoundMemoryToolScopeOptions extends Omit<
   readonly profile: string;
   /** The Memory binding from `env`. */
   readonly binding: AgentMemoryNamespaceBinding;
+  readonly registry?: CloudflareProfileRegistry;
 }
 
 /** One profile and nothing else, for an app that serves many users from one account. */
@@ -49,6 +51,8 @@ export interface LockedMemoryToolScopeOptions extends Omit<
   readonly locked: true;
   /** The Memory binding from `env`, instead of HTTP and a token. */
   readonly binding?: AgentMemoryNamespaceBinding;
+  /** Writes still register the profile. Locked tools can't list it. */
+  readonly registry?: CloudflareProfileRegistry;
 }
 
 /** Any of the three forms. */
@@ -162,5 +166,6 @@ export function memoryToolOptions(
     ...(fields === undefined ? {} : { fields }),
     ...(locked ? { locked } : {}),
     ...(binding === undefined ? {} : { binding }),
+    ...("registry" in options ? { registry: options.registry } : {}),
   };
 }

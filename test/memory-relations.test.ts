@@ -249,9 +249,10 @@ describe("memory_get reportRelations", () => {
       memoryToolExecutors.get(
         { namespace: "research", profile: "project", memoryIds: [oldId], reportRelations: true },
         { signal: controller.signal },
-        binding,
+        { binding },
       ),
     ).rejects.toThrow();
+    expect(controller.signal.aborted).toBe(true);
   });
 
   it("recalls nothing and says nothing without the flag", async () => {

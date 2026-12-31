@@ -1,6 +1,7 @@
 import type {
   AbortOptions,
   CloudflareAccountOptions,
+  MemoryProfileRegistryError,
   MemoryProvider,
   MemoryType,
   migrateMemories,
@@ -24,6 +25,7 @@ export interface ProfileResult {
 export interface MemoryModule {
   registerAll(): void;
   migrateMemories: typeof migrateMemories;
+  MemoryProfileRegistryError: typeof MemoryProfileRegistryError;
   create<TOptions>(name: string, options: TOptions): MemoryProvider;
   CloudflareNamespaceClient: new (options?: CloudflareAccountOptions) => {
     list(options?: NamespaceListParams & AbortOptions): Promise<{
