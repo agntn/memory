@@ -66,6 +66,41 @@ export class MemoryNetworkError extends MemoryError {}
 
 export class MemoryInputError extends MemoryError {}
 
+/** The binding succeeded. Only the directory needs repair. */
+export class MemoryProfileRegistryError extends MemoryError {
+  readonly namespace: string;
+  readonly profile: string;
+  readonly operation: "register" | "unregister";
+  readonly memoryId?: string;
+
+  constructor(
+    options: Readonly<{
+      namespace: string;
+      profile: string;
+      operation: "register" | "unregister";
+      memoryId?: string;
+      cause: unknown;
+    }>,
+  ) {
+    const { namespace, profile, operation, memoryId, cause } = options;
+    const target = `${namespace}/${profile}`;
+    const done =
+      operation === "unregister"
+        ? `Deleted profile ${target}`
+        : memoryId === undefined
+          ? `Submitted messages to ${target}`
+          : `Stored memory ${JSON.stringify(memoryId)} in ${target}`;
+    super(
+      `${done}, but the profile registry update failed. Retry only registry.${operation}(${JSON.stringify(profile)}).`,
+      { provider: "cloudflare", cause },
+    );
+    this.namespace = namespace;
+    this.profile = profile;
+    this.operation = operation;
+    this.memoryId = memoryId;
+  }
+}
+
 /** What a stopped migration got done, and why it stopped. */
 export interface MemoryMigrationErrorOptions {
   readonly memoryId?: string;

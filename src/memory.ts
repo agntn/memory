@@ -28,6 +28,9 @@ export interface MemoryProfile {
   getSummary?(options?: SummaryOptions): Promise<SummaryResult>;
 }
 
+/** A migration retry can confirm a stored record without calling the provider's write hook. */
+export const confirmStoredProfile = new WeakMap<MemoryProfile, (id: string) => Promise<void>>();
+
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging -- Interface merging preserves optional method absence at runtime.
 export abstract class MemoryProvider {
   abstract readonly name: string;

@@ -63,7 +63,29 @@ Mnemopi requires Bun clients that you supply. The package doesn't import them fo
 | `cloudflare` | Cloudflare Agent Memory | Workers binding or HTTP |
 | `mnemopi`    | OMP Mnemopi             | Supplied Bun clients    |
 
-Check provider `capabilities` before relying on backend-specific features. For example, Cloudflare HTTP supports listing profiles, but the Workers binding doesn't.
+Check provider `capabilities` before relying on a backend feature. Cloudflare HTTP lists profiles out of the box.
+
+### Pick a profile in a Worker
+
+Don't ask `getProfile()` whether Alice exists. You might get an Alice. For a profile picker, install `@agntn/databases` and bind a D1 database.
+
+```ts
+import { createD1 } from "@agntn/databases/d1/binding";
+import { CloudflareMemoryProvider, createCloudflareProfileRegistry } from "@agntn/memory";
+
+const registry = createCloudflareProfileRegistry("support", createD1(env.DB));
+await registry.register("alice");
+const provider = new CloudflareMemoryProvider({ binding: env.MEMORY, registry });
+const names = await provider.listProfiles?.();
+```
+
+The first registry call applies the package's migrations in D1. Your app's migration history stays separate. If your app always uses the same profile, skip D1.
+
+Use `register()` for profiles you already know. The list only includes registered names in `support`. It doesn't grant access.
+
+`remember` and `ingest` add names. `deleteProfile` removes them. A `MemoryProfileRegistryError` means the binding succeeded. Retry the `register()` or `unregister()` call in the error, not the write.
+
+Don't delete a profile while writing to it. The binding and D1 can finish in different orders. If two requests race, call `register()` for a profile you kept or `unregister()` for one you deleted.
 
 ## Use with an agent
 
@@ -136,7 +158,7 @@ Ingest keeps the envelope out of the conversation. In OpenBot, a message ends wi
 
 Agents delete things now and then. A missing file comes back from `agentNamespace` in `~/.config/agntn/memory.json` or `AGNTN_MEMORY_AGENT_NAMESPACE`, `{name}` by default, and Pi tells you it wrote one. `"{name}-bot"` turns Iona into `iona-bot`. Saved memories OpenBot pastes into a message stay out, so old facts don't come back as news.
 
-Cloudflare creates profiles on the first write, but not namespaces. When the project's namespace is missing, Pi or OMP tells the agent at the start of a run, and the conversation goes to your scope, if you set one. You can't call tools, the agent can. One `memory_namespace_create` later the next ingest goes to the project, and nobody restarts anything.
+Cloudflare lists profiles after the first write. A write won't create a namespace. Project namespace missing? Pi or OMP tells the agent at startup. The conversation goes to your scope if you set one. You can't call tools, the agent can. One `memory_namespace_create` later the next ingest goes to the project, and nobody restarts anything.
 
 Change the interval with `AGNTN_MEMORY_INGEST_TURNS` or `"ingestTurns"` in `agntn/memory.json`. `0` switches it off. A refused batch shows a warning and waits for the next try. One that may have landed, like a dropped connection, is never sent twice.
 
@@ -236,7 +258,9 @@ const tools = createMemoryAiTools({
 });
 ```
 
-Namespace and profile are required. The binding serves one namespace. Calls that name another, copies and migration targets included, are refused before anything is written. It can't list namespaces or profiles either. The four `memory_namespace_*` tools and `memory_profile_list` stay home. Without `locked` that leaves 13 tools. With it, the same 11 as over HTTP.
+Namespace and profile are required. The binding serves one namespace. Calls that name another, copies and migration targets included, are refused before anything is written.
+
+Without `locked`, the binding gives you 13 tools. Pass the [registry](#pick-a-profile-in-a-worker) for that namespace to get `memory_profile_list` too. Locked tools still write to the registry but can't list profiles.
 
 With the AI SDK, you can pass the same fields as an option:
 
@@ -251,7 +275,7 @@ const tools = createMemoryAiTools({
 
 ### HTTP
 
-`createHttpHandler` gives you a Fetch handler. Request in, Response out. It takes the same `namespace`, `profile`, `sessionId`, `locked` and `binding` options as the AI SDK tools above. `GET /api/memory` lists the tools.
+`createHttpHandler` gives you a Fetch handler. Request in, Response out. It takes the same options as the AI SDK tools above, including `binding` and `registry`. `GET /api/memory` lists the tools.
 
 ```ts
 import { createHttpHandler } from "@agntn/memory/http";

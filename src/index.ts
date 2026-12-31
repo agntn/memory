@@ -9,6 +9,7 @@ export {
   MemoryServerError,
   MemoryNetworkError,
   MemoryInputError,
+  MemoryProfileRegistryError,
   MemoryMigrationError,
   UnknownProviderError,
   normalizeMemoryError,
@@ -27,6 +28,7 @@ export {
   CloudflareNamespaceClient,
   cloudflareMemoryFactory,
   cloudflareMemoryLimits,
+  createCloudflareProfileRegistry,
   MnemopiMemoryProfile,
   MnemopiMemoryProvider,
   mnemopiMemoryFactory,
@@ -46,5 +48,6 @@ export type {
   CloudflareProfile,
   CloudflareProfileListOptions,
   CloudflareProfileListResult,
+  CloudflareProfileRegistry,
 } from "./providers/index.ts";
 export type { MnemopiClient, MnemopiMemoryOptions } from "./providers/index.ts";

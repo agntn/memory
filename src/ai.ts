@@ -41,6 +41,14 @@ export function createMemoryAiTools(
   options: LockedMemoryAiToolOptions,
 ): Record<ProfileMemoryToolName, Tool>;
 /**
+ * The binding's tools plus the profiles its registry knows.
+ * @param options - An unlocked binding with a registry.
+ * @returns {Record<BindingMemoryToolName | "memory_profile_list", Tool>} The AI SDK tools.
+ */
+export function createMemoryAiTools(
+  options: BoundMemoryAiToolOptions & Required<Pick<BoundMemoryAiToolOptions, "registry">>,
+): Record<BindingMemoryToolName | "memory_profile_list", Tool>;
+/**
  * The memory tools a Workers binding can serve, kept in its namespace.
  *
  * @param options - Binding, namespace, profile and write session from the app.

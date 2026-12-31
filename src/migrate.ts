@@ -1,5 +1,5 @@
-import { MemoryInputError, MemoryMigrationError } from "./errors.ts";
-import type { MemoryProfile } from "./memory.ts";
+import { MemoryInputError, MemoryMigrationError, MemoryProfileRegistryError } from "./errors.ts";
+import { confirmStoredProfile, type MemoryProfile } from "./memory.ts";
 import type { AbortOptions, Memory, MemoryListEntry, MigratedMemory } from "./types.ts";
 
 /** Records per listing page while walking a whole profile. */
@@ -502,9 +502,12 @@ async function writeAll(
           { signal: state.signal },
         ));
       ids.set(source.id, record.id);
-      const content = found?.content ?? written;
+      const content = found === undefined ? written : found.content;
       moves.push({ source, content, to: record.id, skipped: found !== undefined });
     } catch (error) {
+      if (error instanceof MemoryProfileRegistryError && error.memoryId !== undefined) {
+        moves.push({ source, content: written, to: error.memoryId, skipped: false });
+      }
       throw stopped(error, { memoryId: source.id, memories: migrated(moves), deleted: 0 });
     }
   }
@@ -516,13 +519,13 @@ async function writeAll(
  *
  * @param moves - Records written or found.
  * @param state - Target profile and abort signal.
- * @returns {Promise<Map<string, Memory>>} The target records by new id.
- * @throws {MemoryMigrationError} When a read fails or a record differs.
+ * @returns {Promise<MigratedMemory[]>} The verified id map, safe to use for source deletion.
+ * @throws {MemoryMigrationError} When a read, comparison or target registration fails.
  */
 async function verifyAll(
   moves: readonly Move[],
   state: AbortOptions & Readonly<{ to: MemoryProfile }>,
-): Promise<Map<string, Memory>> {
+): Promise<MigratedMemory[]> {
   const ids = moves.map(({ to }) => to);
   let records: Memory[];
   try {
@@ -542,7 +545,18 @@ async function verifyAll(
     const memories = migrated(moves, read);
     throw stopped(error, { memoryId: changed.source.id, memories, deleted: 0 });
   }
-  return read;
+  const memories = migrated(moves, read);
+  // A fresh write already registered the target. A retry may have reused every record.
+  const confirm = confirmStoredProfile.get(state.to);
+  if (confirm && memories[0] && memories.every(({ skipped }) => skipped)) {
+    try {
+      state.signal?.throwIfAborted();
+      await confirm(memories[0].to);
+    } catch (error) {
+      throw stopped(error, { memories, deleted: 0 });
+    }
+  }
+  return memories;
 }
 
 /**
@@ -612,7 +626,7 @@ export async function migrateMemories(
   assertContentBytes(sources, options);
   const present = await targetRecords(to, { listed, sources, signal });
   const moves = await writeAll(sources, { to, present, stamp, signal });
-  const memories = migrated(moves, await verifyAll(moves, { to, signal }));
+  const memories = await verifyAll(moves, { to, signal });
   const deleted = options.keepSource === true ? 0 : await deleteAll(from, { memories, signal });
   return { listed: entries.length, memories, deleted };
 }

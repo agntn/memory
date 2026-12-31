@@ -240,18 +240,19 @@ describe("memory_get reportRelations", () => {
     const { binding } = storingBinding();
     const profile = await binding.getProfile("project");
     const controller = new AbortController();
+    const cancelled = new Error("cancelled while looking for relations");
     profile.recall = async () => {
-      controller.abort();
-      throw new Error("aborted");
+      controller.abort(cancelled);
+      throw new Error("recall interrupted");
     };
 
     await expect(
       memoryToolExecutors.get(
         { namespace: "research", profile: "project", memoryIds: [oldId], reportRelations: true },
         { signal: controller.signal },
-        binding,
+        { binding },
       ),
-    ).rejects.toThrow();
+    ).rejects.toBe(cancelled);
   });
 
   it("recalls nothing and says nothing without the flag", async () => {

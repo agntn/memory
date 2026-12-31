@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type {
   AbortOptions,
-  AgentMemoryNamespaceBinding,
+  CloudflareBindingOptions,
   CloudflareMemoryOptions,
   Memory,
   MemoryMessage,
@@ -225,12 +225,13 @@ async function getNamespaceClient(): Promise<
  */
 async function getProvider(
   namespace: string,
-  binding?: AgentMemoryNamespaceBinding,
+  binding?: Readonly<CloudflareBindingOptions>,
 ): Promise<MemoryProvider> {
   if (binding !== undefined) {
     const memory = await loadMemory();
     memory.registerAll();
-    return memory.create<CloudflareMemoryOptions>("cloudflare", { binding });
+    const options = binding.registry ? { ...binding, namespace } : binding;
+    return memory.create<CloudflareMemoryOptions>("cloudflare", options);
   }
   let providerPromise = providerPromises.get(namespace);
   if (!providerPromise) {
@@ -245,7 +246,7 @@ async function getProvider(
 
 async function getProfile(
   params: ProfileParams,
-  binding?: AgentMemoryNamespaceBinding,
+  binding?: Readonly<CloudflareBindingOptions>,
 ): Promise<MemoryProfile> {
   const profile = params.profile.trim();
   if (!profile) throw new Error("Profile cannot be empty");
@@ -1212,6 +1213,7 @@ interface WriteMarks {
 /** One write and what its record must not be mistaken for. */
 interface MemoryWrite {
   readonly write: Readonly<RememberInput>;
+  readonly profileName: string;
   /** The old record of a supersession, which may hold the same content. */
   readonly replaces?: string;
 }
@@ -1350,19 +1352,64 @@ async function writeOnce(
  */
 async function storeMemory(
   profile: MemoryProfile,
-  call: Readonly<MemoryWrite & { report: boolean }> & AbortOptions,
+  call: Readonly<MemoryWrite & { report: boolean }> & CopyOptions,
 ): Promise<{ memory: Memory } & WriteMarks> {
-  if (!call.report) return writeOnce(profile, call);
-  const options = { signal: call.signal };
-  const ranking = await supersessionCandidates(profile, { ...call.write, ...options });
+  const ranking = call.report
+    ? await supersessionCandidates(profile, { ...call.write, signal: call.signal })
+    : undefined;
   const written = await writeOnce(profile, call);
+  const registry = call.binding?.registry;
+  if (written.landed && registry) {
+    const name = call.profileName.trim();
+    try {
+      await registry.register(name);
+    } catch (cause) {
+      const { MemoryProfileRegistryError } = await loadMemory();
+      throw new MemoryProfileRegistryError({
+        namespace: registry.namespace,
+        profile: name,
+        operation: "register",
+        memoryId: written.memory.id,
+        cause,
+      });
+    }
+  }
+  if (ranking === undefined) return written;
   if ("unchecked" in ranking) return { ...written, superseded: ranking };
   const superseded = await supersededBy(profile, {
     ...ranking,
     stored: written.memory,
-    ...options,
+    signal: call.signal,
   });
   return { ...written, superseded };
+}
+
+/**
+ * The main write landed, but a registry failure stopped the rest of the call.
+ * @param error - What stopped the write.
+ * @param params - The original copy or supersession request.
+ * @returns {Promise<never>} Rejects with the missing steps, keeping the stored id.
+ */
+async function unfinishedWrite(
+  error: unknown,
+  params: Readonly<RememberParams | SupersedeParams>,
+): Promise<never> {
+  const { MemoryProfileRegistryError } = await loadMemory();
+  if (!(error instanceof MemoryProfileRegistryError) || error.memoryId === undefined) throw error;
+  let next: string;
+  if ("oldMemoryId" in params) {
+    next = `Then run memory_supersession_resume with oldMemoryId ${quoteToolText(params.oldMemoryId)} and replacementMemoryId ${quoteToolText(error.memoryId)}.`;
+    if (params.copies) next += " No copy was touched.";
+  } else {
+    if (!params.copies) throw error;
+    const targets = params.copies.map(memoryTarget).join(", ");
+    next = `No copy was written. Run memory_remember without copies once per missing profile: ${targets}. Don't repeat the main write.`;
+    if (params.copySource) {
+      const suffix = copySourceLine(memoryTarget(params), error.memoryId);
+      next += ` End each copy with ${JSON.stringify(suffix)}.`;
+    }
+  }
+  throw new Error(`${error.message} ${next}`, { cause: error });
 }
 
 /** What superseded one record, or why nobody knows. */
@@ -1714,7 +1761,7 @@ function assertCopySource(
 }
 
 /** Cancellation plus the Workers binding a copy goes through, if any. */
-type CopyOptions = AbortOptions & Readonly<{ binding?: AgentMemoryNamespaceBinding }>;
+type CopyOptions = AbortOptions & Readonly<{ binding?: Readonly<CloudflareBindingOptions> }>;
 
 interface StoredCopy extends WriteMarks {
   readonly target: string;
@@ -1808,6 +1855,8 @@ async function rememberCopies(
     copies.map(async (scope) =>
       storeMemory(await getProfile(scope, binding), {
         write: copy,
+        profileName: scope.profile,
+        binding,
         report: write.report === true,
         signal: options.signal,
       }),
@@ -1848,7 +1897,7 @@ interface OldCopy {
 async function namedOldCopy(
   copy: Readonly<SupersedeCopyParams> & { readonly oldMemoryId: string },
   options: AbortOptions,
-  binding?: AgentMemoryNamespaceBinding,
+  binding?: Readonly<CloudflareBindingOptions>,
 ): Promise<OldCopy> {
   const profile = await getProfile(copy, binding);
   try {
@@ -1950,7 +1999,7 @@ async function sourcedOldCopy(
 async function readOldMemory(
   params: Readonly<SupersedeParams>,
   options: AbortOptions,
-  binding?: AgentMemoryNamespaceBinding,
+  binding?: Readonly<CloudflareBindingOptions>,
 ): Promise<Memory> {
   const profile = await getProfile(params, binding);
   try {
@@ -2033,12 +2082,13 @@ function replacedLine(record: Readonly<ReplacedRecord>): Record<string, unknown>
 async function supersedeCopy(
   copy: Readonly<OldCopy>,
   call: Readonly<{ params: SupersedeParams; content: string }>,
-  options: AbortOptions,
+  options: CopyOptions,
 ): Promise<ReplacedRecord> {
   const { params, content } = call;
   const scoped = { ...params, ...copy.scope, oldMemoryId: copy.oldMemoryId, content };
   const { memory, ...marks } = await storeMemory(copy.profile, {
     write: { content, sessionId: optionalString(params.sessionId) },
+    profileName: copy.scope.profile,
     replaces: copy.oldMemoryId,
     report: params.reportSuperseded === true,
     ...options,
@@ -2052,7 +2102,7 @@ async function supersedeCopy(
       verifyFailure: `Stored replacement copy ${quoteToolText(memory.id)} for old copy ${quoteToolText(copy.oldMemoryId)}, but verification failed`,
       done: "",
     },
-    options,
+    { signal: options.signal },
   );
   return { target: memoryTarget(copy.scope), written: content, details: done.details };
 }
@@ -2069,7 +2119,7 @@ async function supersedeCopy(
 async function supersedeCopies(
   main: Readonly<{ params: SupersedeParams; record: ReplacedRecord; sourceLine?: string }>,
   copies: readonly Readonly<OldCopy>[],
-  options: AbortOptions,
+  options: CopyOptions,
 ): Promise<MemoryToolResult> {
   const content = `${main.params.content}${main.sourceLine ?? ""}`;
   const settled = await Promise.allSettled(
@@ -2291,7 +2341,7 @@ export const memoryToolExecutors = {
   async remember(
     params: RememberParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     if (params.copies !== undefined) assertCopies(params, params.copies);
     const { content, relations } = relatedContent(params);
@@ -2302,7 +2352,13 @@ export const memoryToolExecutors = {
     }
     const write = { content, sessionId: optionalString(params.sessionId) };
     const report = params.reportSuperseded === true;
-    const { memory, ...marks } = await storeMemory(profile, { write, report, ...options });
+    const { memory, ...marks } = await storeMemory(profile, {
+      write,
+      report,
+      profileName: params.profile,
+      binding,
+      ...options,
+    }).catch((error: unknown) => unfinishedWrite(error, params));
     if (params.copies !== undefined) {
       const target = memoryTarget(params);
       return rememberCopies({ target, memory, ...marks }, params.copies, {
@@ -2329,7 +2385,7 @@ export const memoryToolExecutors = {
   async supersede(
     params: SupersedeParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     assertRecallVisibility({
       ...params,
@@ -2343,10 +2399,12 @@ export const memoryToolExecutors = {
     const profile = await getProfile(params, binding);
     const { memory: replacement, ...marks } = await storeMemory(profile, {
       write: { content: params.content, sessionId: optionalString(params.sessionId) },
+      profileName: params.profile,
+      binding,
       replaces: params.oldMemoryId,
       report: params.reportSuperseded === true,
       ...options,
-    });
+    }).catch((error: unknown) => unfinishedWrite(error, params));
     const untouched = copies === undefined ? "" : " No copy was touched.";
     let done: MemoryToolResult;
     try {
@@ -2376,14 +2434,14 @@ export const memoryToolExecutors = {
           : {}),
       },
       copies,
-      options,
+      { ...options, binding },
     );
   },
 
   async resumeSupersession(
     params: Readonly<ResumeSupersessionParams>,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     assertRecallVisibility({ ...params, memoryId: params.oldMemoryId });
     assertRecallVisibility({ ...params, memoryId: params.replacementMemoryId });
@@ -2403,7 +2461,7 @@ export const memoryToolExecutors = {
   async waitForRecall(
     params: RecallVisibilityParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     const profile = await getProfile(params, binding);
     let visibility: RecallVisibility;
@@ -2436,7 +2494,7 @@ export const memoryToolExecutors = {
   async ingest(
     params: IngestParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     const profile = await getProfile(params, binding);
     const { messages, counts } = await redactedMessages(params.messages);
@@ -2478,7 +2536,7 @@ export const memoryToolExecutors = {
   async recall(
     params: RecallParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     assertCount(params.candidates, "Candidates");
     assertCount(params.expand, "Expand");
@@ -2521,7 +2579,7 @@ export const memoryToolExecutors = {
   async list(
     params: ListParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     assertCount(params.expand, "Expand");
     const profile = await getProfile(params, binding);
@@ -2569,7 +2627,7 @@ export const memoryToolExecutors = {
   async get(
     params: GetParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     assertMemoryIds(params.memoryIds);
     const profile = await getProfile(params, binding);
@@ -2616,7 +2674,7 @@ export const memoryToolExecutors = {
   async deleteMemory(
     params: MemoryParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     const profile = await getProfile(params, binding);
     const result = await requireCapability(profile, "delete")(params.memoryId, options).catch(
@@ -2633,7 +2691,7 @@ export const memoryToolExecutors = {
   async summary(
     params: SummaryParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     const profile = await getProfile(params, binding);
     const result = await requireCapability(
@@ -2659,7 +2717,7 @@ export const memoryToolExecutors = {
   async deleteSession(
     params: SessionParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     const profile = await getProfile(params, binding);
     const removed = await countMemories(profile, options, params.sessionId);
@@ -2683,7 +2741,7 @@ export const memoryToolExecutors = {
   async deleteProfile(
     params: ProfileParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     const provider = await getProvider(params.namespace, binding);
     if (!provider.deleteProfile) {
@@ -2717,7 +2775,7 @@ export const memoryToolExecutors = {
   async migrate(
     params: MigrateParams,
     options: AbortOptions = {},
-    binding?: AgentMemoryNamespaceBinding,
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
     const route = migrationRoute(params);
     const dryRun = flag(params.dryRun, "dryRun");
@@ -2782,19 +2840,26 @@ export const memoryToolExecutors = {
    *
    * @param params - Validated namespace and pagination arguments.
    * @param options - Request cancellation.
-   * @returns {Promise<MemoryToolResult>} The serialized page, naming its namespace and whether another page waits.
+   * @param binding - The Worker's binding and registry, if any.
+   * @returns {Promise<MemoryToolResult>} A page with its namespace and continuation.
+   * @throws {Error} When the binding has no registry for that namespace.
    */
   async listProfiles(
     params: ProfileListParams,
     options: AbortOptions = {},
+    binding?: Readonly<CloudflareBindingOptions>,
   ): Promise<MemoryToolResult> {
-    const result = await (
-      await getNamespaceClient()
-    ).listProfiles(params.namespace, {
-      limit: params.limit,
-      cursor: optionalString(params.cursor),
-      ...options,
-    });
+    const query = { limit: params.limit, cursor: optionalString(params.cursor), ...options };
+    let result;
+    if (binding === undefined) {
+      result = await (await getNamespaceClient()).listProfiles(params.namespace, query);
+    } else {
+      const { registry } = binding;
+      if (!registry || registry.namespace !== params.namespace) {
+        throw new Error("No profile registry for this namespace");
+      }
+      result = await registry.listProfiles(query);
+    }
     const page = paged({ namespace: params.namespace, ...result });
     return {
       content: [{ type: "text", text: json(page) }],
