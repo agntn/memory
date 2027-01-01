@@ -7,7 +7,14 @@ export default defineBuildConfig({
     {
       /** One bundle, so the entries share one core instead of each shipping its own. */
       type: "bundle",
-      input: ["./src/index.ts", "./src/cli.ts", "./src/mcp.ts", "./src/ai.ts", "./src/http.ts"],
+      input: [
+        "./src/index.ts",
+        "./src/cli.ts",
+        "./src/tools.ts",
+        "./src/mcp.ts",
+        "./src/ai.ts",
+        "./src/http.ts",
+      ],
       /** No source maps: obuild's comment stripping leaves them blaming the wrong lines. */
       dts: { sourcemap: false },
       rolldown: {

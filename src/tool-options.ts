@@ -1,4 +1,4 @@
-/** The options an app binds memory tools with, shared by the AI SDK and HTTP surfaces. */
+/** App options shared by the native, AI SDK and HTTP tools. */
 
 import type { MemoryToolOptions } from "../extensions/shared/memory-tool-definitions.ts";
 import type { ProfileParams } from "../extensions/shared/memory-tools.types.ts";
@@ -9,7 +9,7 @@ import type { AgentMemoryNamespaceBinding } from "./providers/cloudflare.ts";
 import type { CloudflareProfileRegistry } from "./providers/cloudflare-registry.ts";
 
 /** The surface an error names. */
-export type MemoryToolSurface = "AI" | "HTTP";
+export type MemoryToolSurface = "AI" | "HTTP" | "native";
 
 /** Where the tools land. The app names it, and no scope variable in the env gets a vote. */
 export interface MemoryToolScopeOptions {
