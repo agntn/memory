@@ -2,18 +2,43 @@
 name: memory-remember
 description: Save a new fact or preference in Cloudflare Agent Memory with @agntn/memory. Use when choosing where to write, trying a disposable profile or checking whether a fresh write has reached recall.
 license: MIT
-compatibility: Requires the memory CLI from @agntn/memory, Bash, Node.js, jq and access to an existing Cloudflare Agent Memory namespace.
+compatibility: Requires Cloudflare Agent Memory read and write access through the tools or CLI from @agntn/memory. Only the CLI example needs Bash, Node.js and jq.
 ---
 
 # Save a fact and find it again
 
-Got a receipt already? Skip the write. Use its ID with `recall-wait` below. To change a specific record, use `memory-supersede` instead.
+Got a receipt already? Skip the write and check that ID. To correct a specific record, use `memory_supersede` instead. A second write can leave both answers in circulation.
 
 ## Check the destination
 
-Use a fresh Bash shell with `memory` on PATH. Check `memory --help` and sign in with `cf auth login` or use configured Cloudflare credentials. Confirm the account and set `namespace` to an existing namespace where you have permission to create a test profile.
+Confirm the account, namespace and profile before writing. A first write creates the profile, not the namespace. A typo can give you a perfectly good write in the wrong profile.
 
-Run the blocks in order in that shell. Stop on any error. The first block only reads. It checks every page for a name collision.
+- Where available, call `memory_namespace_get` with `namespace` and check the returned name. Give `memory_profile_list` the same `namespace`. Follow each `cursor` until the name matches or the pages run out. For a demo, choose a fresh name and stop on a match.
+- For calls inside a profile, pass `namespace` and `profile` together or omit both for a confirmed default. A locked host supplies the pair and hides the scope fields. If the tools can't list profiles, confirm the destination with the host. Don't run the demo in an unverified profile.
+
+## Save and verify with tools
+
+Use `memory_remember` once with `content`. Keep secrets out. For this example, replace the pair below with the disposable profile you checked. Omit the pair if the host locks you to that test profile.
+
+```json
+{
+  "namespace": "demo",
+  "profile": "skill-demo-acorn",
+  "content": "The Acorn team meets in room 12."
+}
+```
+
+If the host offers `background: true` for the write or wait, a `jobId` is a ticket, not a memory ID. Pass it to `memory_job_status` in the same session for the result.
+
+1. Keep the returned `id`. Call `memory_get` in the same profile with that `memoryId` and compare the stored content, not the summary.
+2. In that profile, call `memory_recall_wait` with the same `memoryId` and the English `query` you'll use later, such as `Where does the Acorn team meet?`. Success means that exact ID appeared among the candidates.
+3. A timeout doesn't undo the write. Retry only the wait. Lost the receipt? Check `memory_list` and read likely matches by ID before considering another write.
+
+Need the fact elsewhere too? Where supported, include `copies` in the original call with additional authorized namespace and profile pairs. `copySource: true` marks their origin. Copies get their own IDs and don't follow later edits. After a partial write, retry only the missing destinations.
+
+## CLI alternative
+
+Use a fresh Bash shell with `memory` on PATH and configured Cloudflare credentials or `cf auth login`. Set `namespace` to an existing namespace where you can create a test profile. The first block only reads. Stop on any error.
 
 ```bash
 set -euo pipefail
@@ -30,11 +55,7 @@ while true; do
 done
 ```
 
-For an existing profile, look for its exact name instead. A typo can give you a perfectly good write in the wrong profile.
-
-## Write once
-
-Check the printed pair before proceeding. This writes a fictional meeting to Cloudflare. Keep secrets out of the content.
+Check the printed pair before running the next block in that shell. This writes a fictional meeting to Cloudflare.
 
 ```bash
 scope=(--namespace "$namespace" --profile "$profile")
@@ -46,6 +67,6 @@ set +e
 memory recall-wait "${scope[@]}" --memory-id "$id" --query "$query"
 ```
 
-Check the full content from `get`. The wait succeeds when that ID appears among the candidates for that question. A timeout doesn't undo the write. Retry only the wait with the same pair, ID and query. Lost the receipt? Check `memory list` in that profile before considering another write.
+Check room 12 in the full content. If the wait times out, repeat only the last command. If the write outcome is unclear, check `memory list` with the same scope first.
 
 Keep `namespace`, `profile` and `id` for `memory-recall` and `memory-supersede`. The demo leaves the profile in place. Remove it only with permission and only after checking that it still contains just the demo data.
