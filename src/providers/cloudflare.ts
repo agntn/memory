@@ -2,6 +2,7 @@ import {
   MemoryAuthError,
   MemoryError,
   MemoryHttpError,
+  MemoryIndexError,
   MemoryInputError,
   MemoryProfileRegistryError,
   MemoryNotFoundError,
@@ -13,6 +14,7 @@ import {
 import type { CredentialSource } from "@agntn/credentials";
 import { confirmStoredProfile, MemoryProfile, MemoryProvider } from "../memory.ts";
 import { isUnknownRecord } from "../type-guards.ts";
+import type { CloudflareMemoryIndex, IndexedMemories } from "./cloudflare-index.ts";
 import type { CloudflareProfileRegistry } from "./cloudflare-registry.ts";
 import type {
   AbortOptions,
@@ -61,6 +63,8 @@ export interface AgentMemoryNamespaceBinding {
 }
 
 export interface CloudflareMemoryProfile extends MemoryProfile {
+  /** Only available after the Worker binding opens this profile. */
+  readonly index?: Pick<IndexedMemories, "newest" | "sync">;
   ingest(messages: Iterable<Readonly<MemoryMessage>>, options?: IngestOptions): Promise<void>;
   remember(memory: RememberInput, options?: AbortOptions): Promise<Memory>;
   recall(query: string, options?: RecallOptions): Promise<RecallResult>;
@@ -87,6 +91,7 @@ export interface CloudflareAccountOptions {
 export interface CloudflareHttpOptions extends CloudflareAccountOptions {
   namespace: string;
   registry?: never;
+  index?: never;
 }
 
 export interface CloudflareNamespace {
@@ -125,7 +130,10 @@ export interface CloudflareProfileListResult {
   cursor?: string;
 }
 
-export type CloudflareMemoryOptions = CloudflareBindingOptions | CloudflareHttpOptions;
+type CloudflareBindingTransport = CloudflareBindingOptions &
+  ({ namespace?: string; index?: never } | { namespace: string; index: CloudflareMemoryIndex });
+
+export type CloudflareMemoryOptions = CloudflareBindingTransport | CloudflareHttpOptions;
 
 const CLOUDFLARE_API_URL = "https://api.cloudflare.com/client/v4";
 const MAX_INGEST_MESSAGES = 500;
@@ -137,7 +145,7 @@ const MAX_SESSION_ID_CHARACTERS = 64;
 const MAX_PROFILE_NAME_CHARACTERS = 100;
 const MAX_NAMESPACE_NAME_CHARACTERS = 32;
 const NAMESPACE_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
-const MAX_BINDING_LIST_LIMIT = 500;
+export const MAX_BINDING_LIST_LIMIT = 500;
 /** The memories endpoint answers `per_page=501` with 400 "per_page must be at most 500". */
 const MAX_HTTP_LIST_LIMIT = 500;
 /** The namespaces endpoint takes twice that, and answers 1001 with 400. The two caps are separate. */
@@ -203,8 +211,20 @@ function withoutSignal<T extends AbortOptions>(options: T): BindingOptions<T> {
   return rest;
 }
 
-function isBindingOptions(options: CloudflareMemoryOptions): options is CloudflareBindingOptions {
-  return isUnknownRecord(options) && "binding" in options;
+function bindingTransport(
+  options: Readonly<CloudflareBindingTransport>,
+): CloudflareBindingTransport {
+  const { binding, registry, index, namespace } = options;
+  if (
+    !isUnknownRecord(binding) ||
+    typeof binding.getProfile !== "function" ||
+    typeof binding.deleteProfile !== "function"
+  ) {
+    throw new MemoryInputError("Cloudflare binding is invalid", { provider: "cloudflare" });
+  }
+  if (index === undefined) return { binding, registry };
+  assertIndex(index, namespace);
+  return { binding, registry, index, namespace };
 }
 
 /*
@@ -320,7 +340,7 @@ function assertListLimit(limit: number | undefined, maximum: number): void {
   }
 }
 
-function assertListOptions(options: ListOptions, maximum: number): void {
+export function assertListOptions(options: ListOptions, maximum: number): void {
   assertListLimit(options.limit, maximum);
   assertSessionId(options.sessionId);
   if (
@@ -966,23 +986,76 @@ function assertRegistry(registry: CloudflareProfileRegistry, namespace?: string)
   }
 }
 
-async function syncProfile(
-  registry: CloudflareProfileRegistry,
-  profile: string,
-  change: "ingest" | "delete" | { readonly memoryId: string },
-): Promise<void> {
-  const operation = change === "delete" ? "unregister" : "register";
-  try {
-    await registry[operation](profile);
-  } catch (cause) {
-    throw new MemoryProfileRegistryError({
-      namespace: registry.namespace,
-      profile,
-      operation,
-      memoryId: typeof change === "object" ? change.memoryId : undefined,
-      cause,
+function assertIndex(index: CloudflareMemoryIndex, namespace: string): void {
+  if (
+    !isUnknownRecord(index) ||
+    typeof index.open !== "function" ||
+    typeof index.removeProfile !== "function"
+  ) {
+    throw new MemoryInputError("Cloudflare memory index is invalid", { provider: "cloudflare" });
+  }
+  assertNamespaceName(namespace);
+  if (index.namespace !== namespace) {
+    throw new MemoryInputError("The memory index must match the binding's namespace", {
+      provider: "cloudflare",
     });
   }
+}
+
+interface ProfileUpdates {
+  readonly profile: string;
+  readonly registry?: CloudflareProfileRegistry;
+  readonly index?: CloudflareMemoryIndex;
+}
+
+interface ProfileChange {
+  readonly operation: MemoryIndexError["operation"];
+  readonly memoryId?: string;
+  readonly sessionId?: string;
+  readonly updateIndex?: () => Promise<void>;
+}
+
+function registryAction(operation: ProfileChange["operation"]) {
+  if (operation === "deleteProfile") return "unregister";
+  if (operation === "remember" || operation === "ingest") return "register";
+  return undefined;
+}
+
+async function syncProfile(updates: ProfileUpdates, change: ProfileChange): Promise<void> {
+  const { profile, registry, index } = updates;
+  const { operation, memoryId, sessionId, updateIndex } = change;
+  let registryError: MemoryProfileRegistryError | undefined;
+  /** A registry failure must not prevent the index update. */
+  const action = registryAction(operation);
+  if (registry && action) {
+    try {
+      await registry[action](profile);
+    } catch (cause) {
+      registryError = new MemoryProfileRegistryError({
+        namespace: registry.namespace,
+        profile,
+        operation: action,
+        memoryId,
+        cause,
+      });
+    }
+  }
+  if (index && updateIndex) {
+    try {
+      await updateIndex();
+    } catch (cause) {
+      throw new MemoryIndexError({
+        namespace: index.namespace,
+        profile,
+        operation,
+        memoryId,
+        sessionId,
+        cause,
+        registryError,
+      });
+    }
+  }
+  if (registryError) throw registryError;
 }
 
 /**
@@ -995,20 +1068,27 @@ async function syncProfile(
  */
 class CloudflareBindingProfile extends MemoryProfile implements CloudflareMemoryProfile {
   private readonly profile: AgentMemoryProfileBinding;
-  private readonly name: string;
-  private readonly registry?: CloudflareProfileRegistry;
+  readonly #updates: ProfileUpdates;
+  readonly #indexed?: IndexedMemories;
+  declare readonly index?: CloudflareMemoryProfile["index"];
 
-  constructor(
-    profile: AgentMemoryProfileBinding,
-    name: string,
-    registry?: CloudflareProfileRegistry,
-  ) {
+  constructor(profile: AgentMemoryProfileBinding, updates: ProfileUpdates) {
     super();
     this.profile = profile;
-    this.name = name;
-    this.registry = registry;
+    this.#updates = updates;
+    const { registry, index, profile: name } = updates;
+    if (index) {
+      const indexed = index.open(name, this);
+      this.#indexed = indexed;
+      this.index = {
+        newest: (options) => indexed.newest(options),
+        sync: (options) => indexed.sync(options),
+      };
+    }
     if (registry) {
-      confirmStoredProfile.set(this, (memoryId) => syncProfile(registry, name, { memoryId }));
+      confirmStoredProfile.set(this, (memoryId) =>
+        syncProfile(updates, { operation: "remember", memoryId }),
+      );
     }
   }
 
@@ -1021,7 +1101,14 @@ class CloudflareBindingProfile extends MemoryProfile implements CloudflareMemory
     return withCloudflareError(async () => {
       options.signal?.throwIfAborted();
       await this.profile.ingest(collected, withoutSignal(options));
-      if (this.registry) await syncProfile(this.registry, this.name, "ingest");
+      const indexed = this.#indexed;
+      if (this.#updates.registry || indexed) {
+        await syncProfile(this.#updates, {
+          operation: "ingest",
+          sessionId: options.sessionId ?? undefined,
+          updateIndex: indexed && (() => indexed.invalidate()),
+        });
+      }
     });
   }
 
@@ -1031,7 +1118,14 @@ class CloudflareBindingProfile extends MemoryProfile implements CloudflareMemory
     return withCloudflareError(async () => {
       options.signal?.throwIfAborted();
       const stored = await this.profile.remember(memory);
-      if (this.registry) await syncProfile(this.registry, this.name, { memoryId: stored.id });
+      const indexed = this.#indexed;
+      if (this.#updates.registry || indexed) {
+        await syncProfile(this.#updates, {
+          operation: "remember",
+          memoryId: stored.id,
+          updateIndex: indexed && (() => indexed.stored(stored)),
+        });
+      }
       return stored;
     });
   }
@@ -1062,17 +1156,34 @@ class CloudflareBindingProfile extends MemoryProfile implements CloudflareMemory
 
   override delete(memoryId: string, options: AbortOptions = {}): Promise<Memory> {
     assertString(memoryId, "Memory ID");
-    return withCloudflareError(() => {
+    return withCloudflareError(async () => {
       options.signal?.throwIfAborted();
-      return this.profile.delete(memoryId);
+      const removed = await this.profile.delete(memoryId);
+      const indexed = this.#indexed;
+      if (indexed) {
+        await syncProfile(this.#updates, {
+          operation: "delete",
+          memoryId,
+          updateIndex: () => indexed.remove(memoryId),
+        });
+      }
+      return removed;
     });
   }
 
   override deleteSession(sessionId: string, options: AbortOptions = {}): Promise<void> {
     assertString(sessionId, "Session ID", MAX_SESSION_ID_CHARACTERS);
-    return withCloudflareError(() => {
+    return withCloudflareError(async () => {
       options.signal?.throwIfAborted();
-      return this.profile.deleteSession(sessionId);
+      await this.profile.deleteSession(sessionId);
+      const indexed = this.#indexed;
+      if (indexed) {
+        await syncProfile(this.#updates, {
+          operation: "deleteSession",
+          sessionId,
+          updateIndex: () => indexed.removeSession(sessionId),
+        });
+      }
     });
   }
 
@@ -1305,29 +1416,22 @@ interface CloudflareHttpTransport {
 export class CloudflareMemoryProvider extends MemoryProvider {
   override readonly name = "cloudflare";
   override readonly capabilities: Readonly<MemoryCapabilities>;
-  private readonly transport: CloudflareBindingOptions | CloudflareHttpTransport;
+  private readonly transport: CloudflareBindingTransport | CloudflareHttpTransport;
 
   /**
-   * A binding doesn't report its namespace. When the app supplies one, it must match the registry.
+   * A binding doesn't report its namespace. Supply it with an index. Both the index and registry must match it.
    * @param options - A Workers binding, or a namespace over HTTP with optional account and token.
    */
-  constructor(options: Readonly<CloudflareMemoryOptions & { namespace?: string }>) {
+  constructor(options: Readonly<CloudflareMemoryOptions>) {
     super();
     if (!isUnknownRecord(options)) {
       throw new MemoryInputError("Cloudflare provider options must be an object", {
         provider: "cloudflare",
       });
     }
-    if (isBindingOptions(options)) {
-      if (
-        !isUnknownRecord(options.binding) ||
-        typeof options.binding.getProfile !== "function" ||
-        typeof options.binding.deleteProfile !== "function"
-      ) {
-        throw new MemoryInputError("Cloudflare binding is invalid", { provider: "cloudflare" });
-      }
-      const { binding, registry } = options;
-      this.transport = { binding, registry };
+    if ("binding" in options) {
+      this.transport = bindingTransport(options);
+      const { registry } = options;
       this.capabilities = registry === undefined ? bindingCapabilities : listingCapabilities;
       if (registry !== undefined) {
         assertRegistry(registry, options.namespace);
@@ -1335,6 +1439,11 @@ export class CloudflareMemoryProvider extends MemoryProvider {
           listProfileNames((page) => registry.listProfiles(page), abort);
       }
       return;
+    }
+    if (options.index !== undefined) {
+      throw new MemoryInputError("A memory index needs a Workers binding", {
+        provider: "cloudflare",
+      });
     }
     if (options.registry !== undefined) {
       throw new MemoryInputError("A profile registry needs a Workers binding", {
@@ -1357,7 +1466,11 @@ export class CloudflareMemoryProvider extends MemoryProvider {
     const transport = this.transport;
     if ("binding" in transport) {
       const profile = await withCloudflareError(() => transport.binding.getProfile(profileName));
-      return new CloudflareBindingProfile(profile, profileName, transport.registry);
+      return new CloudflareBindingProfile(profile, {
+        profile: profileName,
+        registry: transport.registry,
+        index: transport.index,
+      });
     }
     return new CloudflareHttpProfile(
       new CloudflareHttpClient(transport.account, profilePath(transport.namespace, profileName)),
@@ -1370,7 +1483,16 @@ export class CloudflareMemoryProvider extends MemoryProvider {
     if ("binding" in transport) {
       abort.signal?.throwIfAborted();
       await withCloudflareError(() => transport.binding.deleteProfile(profileName));
-      if (transport.registry) await syncProfile(transport.registry, profileName, "delete");
+      const { registry, index } = transport;
+      if (registry || index) {
+        await syncProfile(
+          { profile: profileName, registry, index },
+          {
+            operation: "deleteProfile",
+            updateIndex: index && (() => index.removeProfile(profileName)),
+          },
+        );
+      }
       return;
     }
     await new CloudflareHttpClient(

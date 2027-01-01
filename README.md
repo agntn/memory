@@ -87,6 +87,29 @@ Use `register()` for profiles you already know. The list only includes registere
 
 Don't delete a profile while writing to it. The binding and D1 can finish in different orders. If two requests race, call `register()` for a profile you kept or `unregister()` for one you deleted.
 
+### Start with the newest memories
+
+On a profile with 22,500 memories, the latest one is on page 900 at 25 per page. Reversing page one still gives you the oldest 25.
+
+```ts
+import { createD1 } from "@agntn/databases/d1/binding";
+import { CloudflareMemoryProvider, createCloudflareMemoryIndex } from "@agntn/memory";
+
+const index = createCloudflareMemoryIndex("support", createD1(env.DB));
+const provider = new CloudflareMemoryProvider({ namespace: "support", binding: env.MEMORY, index });
+const profile = await provider.getProfile("alice");
+const { caughtUp } = await profile.index!.sync({ limit: 100 });
+const page = await profile.index!.newest({ type: "fact", limit: 25 });
+```
+
+Run `sync()` once per batch in a background job until `caughtUp` is true. D1 keeps the checkpoint. Retry a failed batch the same way. The next call after completion starts a fresh pass. Schedule regular passes to pick up outside writes, asynchronous extraction and supersessions. Only a complete pass removes entries missing from the source.
+
+`caughtUp` describes the last scan, not a live check. A local write or delete marks the index dirty. `newest()` can show partial results during a scan. Keep the same filters (`type`, `sessionId`) when passing `page.cursor` to the next call. Ties go by descending ID. Ordinary `profile.list()` still starts with the oldest memories.
+
+D1 holds IDs, types, sessions and timestamps, no content or summaries. Authorize the profile before opening it. Read content with `profile.get(id)` only when needed. Even a superseded record can answer by ID.
+
+A `MemoryIndexError` means the binding already succeeded. Don't repeat the write. Start repairs with `sync({ restart: true })`, then continue with `sync()` until caught up. For a deleted profile, call `index.removeProfile(name)` instead.
+
 ## Use with an agent
 
 The MCP, Pi, and OMP tools use Cloudflare over HTTP. The AI SDK tools can also go through a Workers binding. They don't expose Mnemopi. The CLI now gives every agent tool a command, built from the same definitions.

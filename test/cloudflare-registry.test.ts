@@ -9,15 +9,17 @@ import {
   type AgentMemoryNamespaceBinding,
   type AgentMemoryProfileBinding,
   CloudflareMemoryProvider,
+  createCloudflareMemoryIndex,
   createCloudflareProfileRegistry,
   type Memory,
+  MemoryIndexError,
   MemoryInputError,
   MemoryNetworkError,
   MemoryProfileRegistryError,
   migrateMemories,
 } from "../src/index.ts";
 
-/* The binding side of createD1. SQLite runs the registry's actual statements. */
+/* The binding side of createD1. SQLite runs the actual registry and index statements. */
 class Statement {
   readonly db: DatabaseSync;
   readonly sql: string;
@@ -51,8 +53,8 @@ class Statement {
   }
 }
 
-function directory(db: DatabaseSync, namespace = "support") {
-  const client = createD1({
+function d1(db: DatabaseSync) {
+  return createD1({
     prepare: (sql) => new Statement(db, sql),
     async batch(statements: readonly Statement[]) {
       db.exec("BEGIN");
@@ -66,7 +68,10 @@ function directory(db: DatabaseSync, namespace = "support") {
       }
     },
   });
-  return createCloudflareProfileRegistry(namespace, client);
+}
+
+function directory(db: DatabaseSync, namespace = "support") {
+  return createCloudflareProfileRegistry(namespace, d1(db));
 }
 
 const record: Memory = {
@@ -84,7 +89,7 @@ function worker() {
     remember: vi.fn(async () => ({ ...record, id: "new" })),
     ingest: vi.fn(async () => undefined),
     recall: async () => ({ count: 0, candidates: [] }),
-    list: async () => ({ memories: [] }),
+    list: vi.fn<AgentMemoryProfileBinding["list"]>(async () => ({ memories: [] })),
     get: async () => ({ ...record, id: "new" }),
     delete: vi.fn(async () => record),
     deleteSession: async () => undefined,
@@ -101,6 +106,200 @@ function worker() {
   return { binding, profile };
 }
 
+function indexedWorker(db: DatabaseSync, namespace = "support") {
+  const { binding, profile } = worker();
+  const index = createCloudflareMemoryIndex(namespace, d1(db));
+  const provider = new CloudflareMemoryProvider({ binding, namespace, index });
+  return { binding, profile, provider };
+}
+
+it("pages filtered metadata newest first across a timestamp tie and a new write", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { profile, provider } = indexedWorker(db);
+  const alice = await provider.getProfile("alice");
+  const index = alice.index!;
+  const tied = { ...record, createdAt: new Date(10), updatedAt: new Date(20) };
+  const rows: Memory[] = [
+    { ...tied, id: "0" },
+    { ...tied, id: "a" },
+    { ...tied, id: "b" },
+    { ...tied, id: "c", type: "event" },
+    { ...tied, id: "d", sessionId: "other" },
+    { ...record, id: "z", updatedAt: new Date(30) },
+  ];
+  profile.list.mockResolvedValue({ memories: rows });
+  expect(await index.newest()).toEqual({ memories: [], caughtUp: false });
+  await index.sync();
+  const filter = { type: "fact", sessionId: "chat" } as const;
+  const first = await index.newest({ ...filter, limit: 1 });
+  expect(first).toEqual({
+    memories: [
+      {
+        id: "b",
+        type: "fact",
+        sessionId: "chat",
+        createdAt: new Date(10),
+        updatedAt: new Date(20),
+      },
+    ],
+    cursor: expect.any(String),
+    caughtUp: true,
+  });
+  profile.remember.mockResolvedValueOnce({
+    ...record,
+    id: "new",
+    createdAt: new Date(40),
+    updatedAt: new Date(40),
+  });
+  await alice.remember(record);
+  const next = await index.newest({ ...filter, limit: 2, cursor: first.cursor });
+  expect(next.memories.map(({ id }) => id)).toEqual(["a", "0"]);
+  expect(next.cursor).toBeDefined();
+  const last = await index.newest({ ...filter, limit: 2, cursor: next.cursor });
+  expect(last.memories.map(({ id }) => id)).toEqual(["z"]);
+  expect(last.cursor).toBeUndefined();
+  expect(next.caughtUp).toBe(false);
+  expect((await index.newest()).memories.map(({ id }) => id)).toEqual([
+    "new",
+    "d",
+    "c",
+    "b",
+    "a",
+    "0",
+    "z",
+  ]);
+  expect(profile.list).toHaveBeenCalledTimes(1);
+  expect(await alice.list()).toEqual({ memories: rows });
+  await expect(index.newest({ cursor: "malformed" })).rejects.toThrow(MemoryInputError);
+});
+
+it("resumes a failed backfill page in another Worker without skipping or duplicating rows", async () => {
+  using db = new DatabaseSync(":memory:");
+  const first = indexedWorker(db);
+  first.profile.list.mockResolvedValueOnce({ memories: [record], cursor: "next-page" });
+  const alice = await first.provider.getProfile("alice");
+  expect(await alice.index!.sync({ limit: 1 })).toMatchObject({ caughtUp: false });
+  expect(first.profile.list).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ limit: 1 }));
+  expect(await alice.index!.newest()).toMatchObject({
+    memories: [{ id: "old" }],
+    caughtUp: false,
+  });
+
+  const second = indexedWorker(db);
+  second.profile.list
+    .mockRejectedValueOnce(new Error("source unavailable"))
+    .mockResolvedValueOnce({ memories: [{ ...record, id: "recent", sessionId: null }] });
+  const resumed = (await second.provider.getProfile("alice")).index!;
+  await expect(resumed.sync({ limit: 1 })).rejects.toThrow("source unavailable");
+  expect(await resumed.sync({ limit: 1 })).toMatchObject({ caughtUp: true });
+  expect(second.profile.list.mock.calls.map(([options]) => options?.cursor)).toEqual([
+    "next-page",
+    "next-page",
+  ]);
+  expect(await resumed.newest()).toMatchObject({
+    memories: [{ id: "recent", sessionId: null }, { id: "old" }],
+    caughtUp: true,
+  });
+});
+
+it("reconciles delayed ingestion and external supersession only after a complete pass", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { provider, profile } = indexedWorker(db);
+  const alice = await provider.getProfile("alice");
+  const index = alice.index!;
+  profile.list.mockResolvedValue({ memories: [record] });
+  await index.sync();
+  await alice.ingest([{ role: "user", content: "Close the window." }]);
+  expect((await index.newest()).caughtUp).toBe(false);
+  expect(await index.sync()).toMatchObject({ caughtUp: true });
+
+  profile.list
+    .mockResolvedValueOnce({ memories: [{ ...record, id: "ingested" }], cursor: "more" })
+    .mockResolvedValueOnce({ memories: [{ ...record, id: "replacement" }] });
+  expect(await index.sync()).toMatchObject({ caughtUp: false });
+  expect((await index.newest()).memories).toContainEqual(expect.objectContaining({ id: "old" }));
+  expect(await index.sync()).toMatchObject({ caughtUp: true });
+  expect((await index.newest()).memories.map(({ id }) => id)).toEqual(["replacement", "ingested"]);
+});
+
+it("isolates record, session and profile deletion by both namespace and profile", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { provider, profile, binding } = indexedWorker(db);
+  const alice = await provider.getProfile("alice");
+  const bob = await provider.getProfile("bob");
+  const other = indexedWorker(db, "billing");
+  const billing = await other.provider.getProfile("alice");
+  const shared = [record, { ...record, id: "new" }];
+  profile.list.mockResolvedValueOnce({ memories: shared });
+  other.profile.list.mockResolvedValueOnce({ memories: shared });
+  await bob.index!.sync();
+  await billing.index!.sync();
+  profile.list.mockResolvedValueOnce({
+    memories: [...shared, { ...record, id: "keep", sessionId: "other" }],
+  });
+  const index = alice.index!;
+  await index.sync();
+  binding.getProfile.mockRejectedValueOnce(new Error("access denied"));
+  await expect(provider.getProfile("alice")).rejects.toThrow("access denied");
+  await alice.delete("old");
+  expect(await index.newest()).toMatchObject({
+    memories: [{ id: "new" }, { id: "keep" }],
+    caughtUp: false,
+  });
+  await alice.deleteSession("chat");
+  expect((await index.newest()).memories).toMatchObject([{ id: "keep" }]);
+  await provider.deleteProfile("alice");
+  expect(await index.newest()).toEqual({ memories: [], caughtUp: false });
+  for (const neighbor of [bob, billing]) {
+    expect(await neighbor.index!.newest()).toMatchObject({
+      memories: [{ id: "old" }, { id: "new" }],
+      caughtUp: true,
+    });
+  }
+});
+
+it("discards a source page that arrives after profile deletion", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { provider, profile } = indexedWorker(db);
+  const index = (await provider.getProfile("alice")).index!;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  profile.list.mockImplementationOnce(async () => {
+    started.resolve();
+    await release.promise;
+    return { memories: [record] };
+  });
+  const pending = index.sync();
+  await started.promise;
+  await provider.deleteProfile("alice");
+  release.resolve();
+  expect(await pending).toMatchObject({ caughtUp: false });
+  expect(await index.newest()).toEqual({ memories: [], caughtUp: false });
+});
+
+it("repairs a committed write after a D1 failure without repeating the binding write", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { provider, profile } = indexedWorker(db);
+  const alice = await provider.getProfile("alice");
+  const index = alice.index!;
+  profile.list.mockResolvedValueOnce({ memories: [record], cursor: "unfinished" });
+  await index.sync();
+  db.exec("PRAGMA query_only = ON");
+  const write = alice.remember(record);
+  await expect(write).rejects.toBeInstanceOf(MemoryIndexError);
+  await expect(write).rejects.toMatchObject({
+    operation: "remember",
+    namespace: "support",
+    profile: "alice",
+    memoryId: "new",
+  });
+  db.exec("PRAGMA query_only = OFF");
+  profile.list.mockResolvedValueOnce({ memories: [{ ...record, id: "new" }] });
+  expect(await index.sync({ restart: true })).toMatchObject({ caughtUp: true });
+  expect(profile.list.mock.calls.at(-1)?.[0]?.cursor).toBeUndefined();
+  expect((await index.newest()).memories).toMatchObject([{ id: "new" }]);
+  expect(profile.remember).toHaveBeenCalledTimes(1);
+});
 it("migrates once when two Workers start together, without touching the app's history", async () => {
   using db = new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE d1_migrations (name TEXT PRIMARY KEY);
@@ -231,6 +430,10 @@ it("rejects invalid scope and page input before D1 and honors cancellation", asy
   }).toThrow("needs a D1 client");
   const registry = directory(db);
   const bindingForBilling = worker().binding;
+  const index = createCloudflareMemoryIndex("support", d1(db));
+  expect(
+    () => new CloudflareMemoryProvider({ binding: bindingForBilling, namespace: "billing", index }),
+  ).toThrow(MemoryInputError);
   expect(
     () =>
       new CloudflareMemoryProvider({ binding: bindingForBilling, namespace: "billing", registry }),
