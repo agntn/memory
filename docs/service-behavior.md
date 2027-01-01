@@ -45,7 +45,7 @@ What a run against the live Cloudflare Agent Memory API did. Keep the date where
 - Events accumulate.
 - Deleting the newest version does not bring back the one it superseded.
 - A session delete removes superseded memories the listing does not show.
-- Ingesting the same messages again reruns extraction. New facts and instructions can supersede earlier ones. Same count, different ids.
+- Ingesting the same messages again reruns extraction. New facts and instructions can supersede earlier ones. Check the ids in `memory_list` even if the count stays the same.
 
 ## Recall
 
