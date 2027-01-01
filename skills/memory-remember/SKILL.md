@@ -62,11 +62,14 @@ Check the printed pair before running the next block in that shell. This writes 
 ```bash
 scope=(--namespace "$namespace" --profile "$profile")
 query='Where does the Acorn team meet?'
-id=$(memory remember "${scope[@]}" --content 'The Acorn team meets in room 12.' --json | jq -er .id)
-printf 'Stored ID: %s\n' "$id"
-memory get "${scope[@]}" --memory-id "$id"
 set +e
-memory recall-wait "${scope[@]}" --memory-id "$id" --query "$query"
+if id=$(memory remember "${scope[@]}" --content 'The Acorn team meets in room 12.' --json | jq -er .id); then
+  printf 'Stored ID: %s\n' "$id"
+  memory get "${scope[@]}" --memory-id "$id" &&
+    memory recall-wait "${scope[@]}" --memory-id "$id" --query "$query"
+else
+  printf 'Check memory list in %s/%s before another write.\n' "$namespace" "$profile" >&2
+fi
 ```
 
 Check room 12 in the full content. If the wait times out, repeat only the last command. If the write outcome is unclear, check `memory list` with the same scope first.

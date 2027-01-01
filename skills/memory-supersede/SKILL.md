@@ -59,13 +59,16 @@ Stop if the record is already history or isn't the room 12 demo. The next block 
 [[ $profile == skill-demo-* ]]
 content='The Acorn team meets in room 14.'
 query='Where does the Acorn team meet?'
-result=$(memory supersede "${scope[@]}" --old-memory-id "$id" \
-  --content "$content" --query "$query" --json)
-jq '{oldMemoryId, oldMemoryDeleted, newId: .newMemory.id}' <<<"$result"
-newId=$(jq -er .newMemory.id <<<"$result")
-memory get "${scope[@]}" --memory-id "$newId"
 set +e
-memory recall-wait "${scope[@]}" --memory-id "$newId" --query "$query"
+if result=$(memory supersede "${scope[@]}" --old-memory-id "$id" \
+  --content "$content" --query "$query" --json); then
+  jq '{oldMemoryId, oldMemoryDeleted, newId: .newMemory.id}' <<<"$result"
+  newId=$(jq -er .newMemory.id <<<"$result") &&
+    memory get "${scope[@]}" --memory-id "$newId" &&
+    memory recall-wait "${scope[@]}" --memory-id "$newId" --query "$query"
+else
+  printf 'Check the replacement before retrying. Old ID: %s\n' "$id" >&2
+fi
 ```
 
-Check room 14 in the stored content and the new ID in the wait result. Retry only the last command on timeout. For an interrupted correction, follow the recovery checks above and use `memory supersession-resume` with the same scope, `--old-memory-id`, `--replacement-memory-id`, `--content` and `--query`.
+Check room 14 in the stored content and the new ID in the wait result. If `recall-wait` times out, repeat only that command. If `supersede` fails, don't repeat the block. Follow the recovery checks above, then use `memory supersession-resume` with the same scope, `--old-memory-id`, `--replacement-memory-id`, `--content` and `--query`.
