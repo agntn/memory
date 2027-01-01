@@ -52,8 +52,21 @@ async function migrate<Statement>(db: Readonly<RegistryDatabase<Statement>>): Pr
   }
 }
 
+/** A registry opened later must still check the migration history for changed checksums. */
+const pending = new WeakMap<object, Promise<void>>();
+
+function setup<Statement>(db: Readonly<RegistryDatabase<Statement>>): Promise<void> {
+  const active = pending.get(db);
+  if (active) return active;
+  const task = migrate(db).finally(() => {
+    pending.delete(db);
+  });
+  pending.set(db, task);
+  return task;
+}
+
 /**
- * Concurrent calls on one registry share setup. A failed migration leaves the next call free to retry.
+ * Registries and indexes starting together on one client share setup. Failed calls can retry.
  * @param db - The Worker's D1 client.
  * @returns {(signal?: AbortSignal) => Promise<void>} A check to run before querying the registry.
  */
@@ -63,7 +76,7 @@ export function registrySchema<Statement>(
   let ready: Promise<void> | undefined;
   return async (signal?: AbortSignal): Promise<void> => {
     signal?.throwIfAborted();
-    ready ??= migrate(db).catch((error: unknown) => {
+    ready ??= setup(db).catch((error: unknown) => {
       ready = undefined;
       throw error;
     });
