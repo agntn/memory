@@ -101,6 +101,49 @@ export class MemoryProfileRegistryError extends MemoryError {
   }
 }
 
+/** A successful binding operation whose index still needs repair. */
+export class MemoryIndexError extends MemoryError {
+  readonly namespace: string;
+  readonly profile: string;
+  readonly operation: "remember" | "ingest" | "delete" | "deleteSession" | "deleteProfile";
+  readonly memoryId?: string;
+  readonly sessionId?: string;
+  readonly registryError?: MemoryProfileRegistryError;
+
+  constructor(
+    options: Readonly<{
+      namespace: string;
+      profile: string;
+      operation: MemoryIndexError["operation"];
+      memoryId?: string;
+      sessionId?: string;
+      cause: unknown;
+      registryError?: Readonly<MemoryProfileRegistryError>;
+    }>,
+  ) {
+    const { namespace, profile, operation, memoryId, sessionId, cause, registryError } = options;
+    const id = memoryId ?? sessionId;
+    const target = `${namespace}/${profile}${id === undefined ? "" : ` (${JSON.stringify(id)})`}`;
+    const repair =
+      operation === "deleteProfile"
+        ? `Run index.removeProfile(${JSON.stringify(profile)}).`
+        : `${operation === "ingest" ? "After ingestion finishes, run" : "Run"} profile.index.sync({ restart: true }), then profile.index.sync() until caughtUp is true.`;
+    const registry = registryError
+      ? ` The profile registry also failed. Run registry.${registryError.operation}(${JSON.stringify(profile)}).`
+      : "";
+    super(
+      `${operation} succeeded for ${target}, but the memory index update failed. Do not repeat the write. ${repair}${registry}`,
+      { provider: "cloudflare", cause },
+    );
+    this.namespace = namespace;
+    this.profile = profile;
+    this.operation = operation;
+    this.memoryId = memoryId;
+    this.sessionId = sessionId;
+    this.registryError = registryError;
+  }
+}
+
 /** What a stopped migration got done, and why it stopped. */
 export interface MemoryMigrationErrorOptions {
   readonly memoryId?: string;

@@ -1,4 +1,9 @@
-import { MemoryInputError, MemoryMigrationError, MemoryProfileRegistryError } from "./errors.ts";
+import {
+  MemoryIndexError,
+  MemoryInputError,
+  MemoryMigrationError,
+  MemoryProfileRegistryError,
+} from "./errors.ts";
 import { confirmStoredProfile, type MemoryProfile } from "./memory.ts";
 import type { AbortOptions, Memory, MemoryListEntry, MigratedMemory } from "./types.ts";
 
@@ -465,6 +470,12 @@ function assertContentBytes(
   }
 }
 
+function committedId(error: unknown): string | undefined {
+  if (error instanceof MemoryProfileRegistryError) return error.memoryId;
+  if (error instanceof MemoryIndexError && error.operation === "remember") return error.memoryId;
+  return undefined;
+}
+
 /**
  * Write each record to the target in order, taking a record that already holds it.
  *
@@ -505,8 +516,9 @@ async function writeAll(
       const content = found === undefined ? written : found.content;
       moves.push({ source, content, to: record.id, skipped: found !== undefined });
     } catch (error) {
-      if (error instanceof MemoryProfileRegistryError && error.memoryId !== undefined) {
-        moves.push({ source, content: written, to: error.memoryId, skipped: false });
+      const id = committedId(error);
+      if (id !== undefined) {
+        moves.push({ source, content: written, to: id, skipped: false });
       }
       throw stopped(error, { memoryId: source.id, memories: migrated(moves), deleted: 0 });
     }
@@ -588,6 +600,7 @@ async function deleteAll(
     try {
       await remove(id, { signal: state.signal });
     } catch (error) {
+      if (error instanceof MemoryIndexError && error.operation === "delete") deleted += 1;
       throw stopped(error, { memoryId: id, memories: state.memories, deleted });
     }
     deleted += 1;
