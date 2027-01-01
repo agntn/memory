@@ -173,6 +173,42 @@ it("pages filtered metadata newest first across a timestamp tie and a new write"
   await expect(index.newest({ cursor: "malformed" })).rejects.toThrow(MemoryInputError);
 });
 
+it("resumes a scan with one D1 read and one batch per intermediate page", async () => {
+  using db = new DatabaseSync(":memory:");
+  const client = d1(db);
+  const { profile } = worker();
+  const index = createCloudflareMemoryIndex("support", client).open("alice", profile);
+  profile.list
+    .mockResolvedValueOnce({ memories: [record], cursor: "second" })
+    .mockResolvedValueOnce({ memories: [{ ...record, id: "middle" }], cursor: "third" });
+  await index.sync();
+
+  const reads = vi.spyOn(client, "all");
+  const writes = vi.spyOn(client, "run");
+  const batches = vi.spyOn(client, "batch");
+  expect(await index.sync()).toEqual({ caughtUp: false });
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(writes).not.toHaveBeenCalled();
+  expect(batches).toHaveBeenCalledTimes(1);
+
+  expect(await index.sync()).toEqual({ caughtUp: true });
+  expect(profile.list.mock.calls.at(-1)?.[0]?.cursor).toBe("third");
+  expect((await index.newest()).memories.map(({ id }) => id)).toEqual(["old", "middle"]);
+});
+
+it("lets only one Worker start the first page when both find an empty index", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { profile } = worker();
+  profile.list.mockResolvedValue({ memories: [record] });
+  const first = createCloudflareMemoryIndex("support", d1(db)).open("alice", profile);
+  const second = createCloudflareMemoryIndex("support", d1(db)).open("alice", profile);
+  await Promise.all([first.newest(), second.newest()]);
+  const results = await Promise.all([first.sync(), second.sync()]);
+  expect(results.filter(({ caughtUp }) => caughtUp)).toHaveLength(1);
+  expect(profile.list).toHaveBeenCalledTimes(1);
+  expect(await second.newest()).toMatchObject({ caughtUp: true, memories: [{ id: "old" }] });
+});
+
 it("resumes a failed backfill page in another Worker without skipping or duplicating rows", async () => {
   using db = new DatabaseSync(":memory:");
   const first = indexedWorker(db);
