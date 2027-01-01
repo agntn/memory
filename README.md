@@ -243,6 +243,8 @@ Don't have an API token? The tools can also use `cf` CLI authentication. Run `cf
 
 Use `createMemoryTools` from `@agntn/memory/tools` to mix memory with other `@agntn/tools` definitions. It takes the same options as `createMemoryAiTools` below, including `locked`, `fields` and a Workers binding. Without options you get every tool, with no default profile from the environment.
 
+Reading the schemas? Use `tool.input.required ?? []`. Even `required` is optional when a tool needs no arguments.
+
 For a shared MCP server, build a set per client. `createMemoryMcpTools` uses the standalone server's defaults, reads session metadata and keeps answers in plain text. The profile is a default, not a lock.
 
 ```ts
