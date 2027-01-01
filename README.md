@@ -95,6 +95,8 @@ Drop the `memory_` prefix and use hyphens: `memory_remember` becomes `memory rem
 
 The agent doesn't get the whole job anymore. `memory mcp` still runs the MCP server over stdio.
 
+Want to try a correction without giving your project a fictional meeting? Start with [memory-remember](./skills/memory-remember/SKILL.md) in a disposable profile, then [memory-recall](./skills/memory-recall/SKILL.md) and [memory-supersede](./skills/memory-supersede/SKILL.md). Look for all three Agent Skills in Pi or OMP, or run the examples with the CLI alone.
+
 From the checkout, configure an MCP client with:
 
 ```json
