@@ -120,7 +120,7 @@ afterEach(() => {
 });
 
 describe("supersession", () => {
-  it("says in every affected description that a newer memory on a topic hides the older one", () => {
+  it("distinguishes a possible topic match from replacing a specific id", () => {
     for (const name of [
       "memory_remember",
       "memory_supersede",
@@ -135,8 +135,12 @@ describe("supersession", () => {
     ] as const) {
       expect(memoryToolMeta[name].description, name).toMatch(/supersed/i);
     }
-    expect(memoryToolMeta.memory_remember.description).toContain("Events accumulate");
-    expect(memoryToolMeta.memory_remember.description).toContain("With reportSuperseded");
+    const remember = memoryToolMeta.memory_remember.description;
+    expect(remember).toContain("Cloudflare decides whether the topics match");
+    expect(remember).toMatch(/oldMemoryId to memory_supersede.*can delete the old record/);
+    expect(memoryToolMeta.memory_recall.description).toContain("both a fact and its correction");
+    expect(remember).toContain("Events accumulate");
+    expect(remember).toContain("With reportSuperseded");
     expect(memoryToolMeta.memory_supersede.description).toContain("Never retry a failed call");
     expect(memoryToolMeta.memory_get.description).toContain(
       "updatedAt is later than its createdAt",
