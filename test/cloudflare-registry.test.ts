@@ -219,6 +219,43 @@ it("resumes a scan with one D1 read and one batch per intermediate page", async 
   expect((await index.newest()).memories.map(({ id }) => id)).toEqual(["old", "middle"]);
 });
 
+it("leaves an empty index untouched when the checkpoint read is cancelled", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { profile } = worker();
+  const client = d1(db);
+  const index = createCloudflareMemoryIndex("support", client).open("alice", profile);
+  await index.newest();
+  const controller = new AbortController();
+  const all = client.all.bind(client);
+  vi.spyOn(client, "all").mockImplementationOnce(async (sql, values) => {
+    const rows = await all(sql, values);
+    controller.abort();
+    return rows;
+  });
+
+  await expect(index.sync({ signal: controller.signal })).rejects.toThrow();
+  expect(await all("SELECT * FROM agntn_memory_scans")).toEqual([]);
+  expect(profile.list).not.toHaveBeenCalled();
+});
+
+it("skips the source page when a restart is cancelled during the D1 write", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { profile } = worker();
+  const client = d1(db);
+  const index = createCloudflareMemoryIndex("support", client).open("alice", profile);
+  await index.newest();
+  const controller = new AbortController();
+  const run = client.run.bind(client);
+  vi.spyOn(client, "run").mockImplementationOnce(async (sql, values) => {
+    const result = await run(sql, values);
+    controller.abort();
+    return result;
+  });
+
+  await expect(index.sync({ signal: controller.signal, restart: true })).rejects.toThrow();
+  expect(profile.list).not.toHaveBeenCalled();
+});
+
 it("lets only one Worker start the first page when both find an empty index", async () => {
   using db = new DatabaseSync(":memory:");
   const { profile } = worker();
