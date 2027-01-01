@@ -212,6 +212,24 @@ Don't have an API token? The tools can also use `cf` CLI authentication. Run `cf
 
 `CLOUDFLARE_ACCOUNT_ID` counts too, so the one your shell already exports for wrangler just works. And when Cloudflare refuses a cf token mid-session, the next call goes back to cf for a fresh one instead of sulking until it expires.
 
+### Native tools
+
+Use `createMemoryTools` from `@agntn/memory/tools` to mix memory with other `@agntn/tools` definitions. It takes the same options as `createMemoryAiTools` below, including `locked`, `fields` and a Workers binding. Without options you get every tool, with no default profile from the environment.
+
+For a shared MCP server, build a set per client. `createMemoryMcpTools` uses the standalone server's defaults, reads session metadata and keeps answers in plain text. The profile is a default, not a lock.
+
+```ts
+import { createMemoryMcpTools, memoryMcpPrepareArguments } from "@agntn/memory/tools";
+import { createMcpServer } from "@agntn/tools/mcp";
+
+const tools = createMemoryMcpTools({ namespace: "team", profile: "notes" });
+const server = createMcpServer({ name: "support", version: "1.0.0" }, tools, {
+  prepareArguments: memoryMcpPrepareArguments,
+});
+```
+
+The `prepareArguments` hook lets `memory_get` accept the `id` a record carries. On hosts without that hook, pass `memoryId`.
+
 ### AI SDK
 
 For a per-user app, lock memory to that user. No more relying on the model to respect the neighbours. Install the optional AI SDK peer, version 7 or newer.

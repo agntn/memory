@@ -147,6 +147,8 @@ try {
   for (const entry of [
     "dist/index.mjs",
     "dist/cli.mjs",
+    "dist/tools.mjs",
+    "dist/tools.d.mts",
     "dist/mcp.mjs",
     "dist/ai.mjs",
     "dist/http.mjs",
@@ -264,6 +266,48 @@ try {
   }
 
   /* A self-reference inside the package walks the export map, like an app importing it. */
+  const toolsProbe = path.join(packageRoot, "tools-probe.mjs");
+  await writeFile(
+    toolsProbe,
+    'export { createMemoryTools, createMemoryMcpTools, memoryMcpPrepareArguments } from "@agntn/memory/tools";\n',
+  );
+  const { createMemoryTools, createMemoryMcpTools, memoryMcpPrepareArguments } = await import(
+    pathToFileURL(toolsProbe).href
+  );
+  const native = createMemoryTools();
+  assert.deepEqual(
+    native.map((tool) => tool.name),
+    expectedToolNames,
+  );
+  assert.ok(native.find((tool) => tool.name === "memory_list").output);
+  const mcp = createMemoryMcpTools();
+  assert.deepEqual(
+    mcp.map((tool) => tool.name),
+    expectedToolNames,
+  );
+  assert.ok(mcp.every((tool) => !("output" in tool)));
+  assert.deepEqual(memoryMcpPrepareArguments.memory_get({ id: "one" }), { memoryId: "one" });
+  assert.throws(() => createMemoryTools({ locked: "true" }), /locked must be a boolean/);
+  const scope = { namespace: "packed", profile: "app" };
+  const bound = createMemoryTools({
+    ...scope,
+    binding: { getProfile: assert.fail, deleteProfile: assert.fail },
+  });
+  assert.ok(bound.some((tool) => tool.name === "memory_recall"));
+  assert.ok(!bound.some((tool) => tool.name === "memory_namespace_list"));
+  const locked = createMemoryTools({
+    ...scope,
+    locked: true,
+    sessionId: "native-session",
+    fields: { source: "app" },
+  });
+  assert.ok(!locked.some((tool) => tool.name === "memory_profile_delete"));
+  const remember = locked.find((tool) => tool.name === "memory_remember");
+  await remember.execute({ content: "native write" }, {});
+  assert.match(requests.at(-1).url, /\/namespaces\/packed\/profiles\/app\/remember$/);
+  assert.equal(requests.at(-1).body.content, "native write\n\nsource: app");
+  assert.equal(requests.at(-1).body.sessionId, "native-session");
+
   const aiProbe = path.join(packageRoot, "ai-probe.mjs");
   await writeFile(
     aiProbe,

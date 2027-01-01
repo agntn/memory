@@ -1,70 +1,19 @@
 import { createMcpServer as createToolServer } from "@agntn/tools/mcp";
 import type { Server } from "@modelcontextprotocol/server";
-import { hostMemoryFields } from "../extensions/shared/memory-fields.ts";
-import { projectDirectory, projectRepository } from "../extensions/shared/memory-project-scope.ts";
-import {
-  createMemoryTools,
-  prepareMemoryGet,
-} from "../extensions/shared/memory-tool-definitions.ts";
-import {
-  claudeCodeMemorySessionId,
-  configuredMemoryScope,
-  detectedMemoryHarness,
-  grokMemorySessionId,
-  mcpClientSession,
-  memorySessionId,
-  validateMemoryScope,
-} from "../extensions/shared/memory-scope.ts";
+import { createMemoryMcpTools, type McpServerOptions, memoryMcpPrepareArguments } from "./tools.ts";
 import { version } from "./version.ts";
 
-/** Defaults for one MCP client. */
-export interface McpServerOptions {
-  /** Directory whose git remote names `repository`. Leave it out on a shared host. */
-  readonly cwd?: string;
-  /** Set both names to override the process defaults. */
-  readonly namespace?: string;
-  /** Calls can still name another profile and namespace. */
-  readonly profile?: string;
-}
-
-/**
- * Session key from the call's `_meta`, keyed on the git root, or `/` on a shared host.
- *
- * @param host - The call's `McpHost`.
- * @param cwd - Directory the server runs in, if it has one.
- * @returns {string | undefined} Nothing for a client that sends no session.
- */
-function clientSessionId(host: unknown, cwd: string | undefined): string | undefined {
-  const session = mcpClientSession(host);
-  if (session === undefined) return undefined;
-  const project = cwd === undefined ? "/" : projectDirectory(cwd);
-  return memorySessionId(session.harness, project, session.conversationId);
-}
+export type { McpServerOptions } from "./tools.ts";
 
 /**
  * Create a separate server for each client's tool schemas.
- * Minus `output`: Claude Code and Codex would show `structuredContent` instead of the text.
  *
  * @param options - The client's directory and default scope.
  * @returns {Server} An unconnected MCP server; the caller owns its transport and lifecycle.
  * @throws {Error} For an incomplete or invalid scope or malformed fields.
  */
 export function createMcpServer(options: McpServerOptions = {}): Server {
-  const { cwd, namespace, profile } = options;
-  const scope =
-    namespace === undefined && profile === undefined
-      ? configuredMemoryScope()
-      : validateMemoryScope(namespace, profile, "Memory MCP server options");
-  return createToolServer(
-    { name: "memory", version },
-    createMemoryTools({
-      scope,
-      fields: hostMemoryFields(detectedMemoryHarness()),
-      ...(cwd === undefined ? {} : { repository: () => projectRepository(cwd) }),
-      harness: (host) => mcpClientSession(host)?.harness,
-      writeSession: (host) =>
-        claudeCodeMemorySessionId() ?? grokMemorySessionId() ?? clientSessionId(host, cwd),
-    }).map(({ output: _output, ...tool }) => tool),
-    { prepareArguments: { memory_get: prepareMemoryGet } },
-  );
+  return createToolServer({ name: "memory", version }, createMemoryMcpTools(options), {
+    prepareArguments: memoryMcpPrepareArguments,
+  });
 }
