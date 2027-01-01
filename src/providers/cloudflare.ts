@@ -1085,9 +1085,14 @@ class CloudflareBindingProfile extends MemoryProfile implements CloudflareMemory
         sync: (options) => indexed.sync(options),
       };
     }
-    if (registry) {
+    const indexed = this.#indexed;
+    if (registry || indexed) {
       confirmStoredProfile.set(this, (memoryId) =>
-        syncProfile(updates, { operation: "remember", memoryId }),
+        syncProfile(updates, {
+          operation: "remember",
+          memoryId,
+          updateIndex: indexed && (() => indexed.invalidate()),
+        }),
       );
     }
   }

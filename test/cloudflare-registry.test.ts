@@ -566,6 +566,24 @@ it("explains how to finish copies and supersession when only registration failed
   expect(profile.delete).not.toHaveBeenCalled();
 });
 
+it("marks a recovered migration target dirty even without a profile registry", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { provider, profile } = indexedWorker(db);
+  const from = await provider.getProfile("source");
+  const to = await provider.getProfile("target");
+  const index = to.index!;
+  await index.sync();
+  expect((await index.newest()).caughtUp).toBe(true);
+  profile.remember.mockRejectedValueOnce(new MemoryNetworkError("lost answer"));
+  await expect(migrateMemories({ from, to })).rejects.toThrow("lost answer");
+  profile.list.mockResolvedValue({ memories: [{ ...record, id: "new" }] });
+  await expect(migrateMemories({ from, to })).resolves.toMatchObject({ deleted: 1 });
+  expect((await index.newest()).caughtUp).toBe(false);
+  await index.sync();
+  expect(await index.newest()).toMatchObject({ caughtUp: true, memories: [{ id: "new" }] });
+  expect(profile.remember).toHaveBeenCalledTimes(1);
+});
+
 it("repairs a reused migration target before deleting the source, without a second write", async () => {
   using db = new DatabaseSync(":memory:");
   const registry = directory(db);
