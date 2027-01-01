@@ -29,7 +29,8 @@ What a run against the live Cloudflare Agent Memory API did. Keep the date where
 ## Sessions
 
 - Deleting a session that holds nothing still succeeds.
-- `remember` without a `sessionId` stores `sessionId: null`. Pi, OMP and the MCP server under Claude Code, Grok, Codex or opencode stamp the harness session on a write that names none, so through the tools that case needs a host without one, like Claude Code over HTTP.
+- `remember` without a `sessionId` stores `sessionId: null`. Pi and OMP supply one. Over MCP, the server can derive it from Claude Code, Grok, Codex, opencode or ChatGPT.
+- Two ChatGPT conversations with the same user? By default, two sessions. The MCP server hashes `openai/session` from the call's `_meta` into the session key. It ignores `openai/subject`. That's the user, not the chat. Neither field grants access.
 - `ingest` without a `sessionId`, or with `null`, files the extracted memories under a session the service derives from the message content, `hash-` and then the id, the same for the same messages in every profile, while the call itself returns nothing.
 
 ## Supersession

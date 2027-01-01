@@ -358,6 +358,7 @@ function metaString(meta: unknown, path: readonly string[]): string | undefined 
 const mcpClientSessionPaths = [
   ["opencode", ["ai.opencode/sessionID"]],
   ["codex", ["x-codex-turn-metadata", "thread_id"]],
+  ["chatgpt", ["openai/session"]],
 ] as const;
 
 /** The harness behind an MCP call and its conversation id. */
