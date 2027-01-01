@@ -879,11 +879,7 @@ describe("memory MCP server", () => {
       sessionId: "top-session",
     };
 
-    /* Connects a client to a fresh server and returns the bodies its remember calls send. */
-    async function remember(
-      server: ReturnType<typeof createMcpServer>,
-      meta?: Record<string, unknown>,
-    ) {
+    async function connectWriter(options?: McpServerOptions) {
       vi.stubEnv("AGNTN_CLOUDFLARE_ACCOUNT_ID", "account");
       vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
       const bodies: Array<Record<string, unknown>> = [];
@@ -894,16 +890,22 @@ describe("memory MCP server", () => {
           return Response.json({ success: true, result: storedMemory("memory-meta") });
         }),
       );
-      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-      const client = new Client({ name: "memory-test", version: "1.0.0" });
-      openConnections.push(client, server);
-      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-      const response = await client.callTool({
-        name: "memory_remember",
-        arguments: { namespace: "notes", profile: "main", content: "fact" },
-        ...(meta === undefined ? {} : { _meta: meta }),
-      });
-      return { bodies, text: (response.content as Array<{ text: string }>)[0]?.text ?? "" };
+      const client = await connectTestClient(options);
+      async function remember(meta?: Record<string, unknown>, sessionId?: string) {
+        const response = await client.callTool({
+          name: "memory_remember",
+          arguments: {
+            namespace: "notes",
+            profile: "main",
+            content: "fact",
+            ...(sessionId === undefined ? {} : { sessionId }),
+          },
+          ...(meta === undefined ? {} : { _meta: meta }),
+        });
+        expect(response.isError).not.toBe(true);
+        return (response.content as Array<{ text: string }>)[0]?.text ?? "";
+      }
+      return { bodies, remember };
     }
 
     it.each([
@@ -912,7 +914,8 @@ describe("memory MCP server", () => {
     ])(
       "stamps %s writes on a shared host with their session and harness",
       async (harness, meta, id) => {
-        const { bodies, text } = await remember(createMcpServer(), meta);
+        const { bodies, remember } = await connectWriter();
+        const text = await remember(meta);
 
         expect(bodies).toEqual([
           { content: `fact\n\nharness: ${harness}`, sessionId: memorySessionId(harness, "/", id) },
@@ -921,12 +924,37 @@ describe("memory MCP server", () => {
       },
     );
 
+    it("groups ChatGPT writes by conversation, not by user or MCP connection", async () => {
+      const { bodies, remember } = await connectWriter({ namespace: "notes", profile: "main" });
+      const first = { "openai/session": "chat-a", "openai/subject": "same-user" };
+      await remember(first);
+      await remember(first);
+      await remember({ ...first, "openai/session": " chat-b " });
+
+      const content = "fact\n\nharness: chatgpt";
+      const sessionId = memorySessionId("chatgpt", "/", "chat-a");
+      expect(bodies).toEqual([
+        { content, sessionId },
+        { content, sessionId },
+        { content, sessionId: memorySessionId("chatgpt", "/", "chat-b") },
+      ]);
+      expect(bodies[2]?.sessionId).not.toBe(sessionId);
+      expect(JSON.stringify(bodies)).not.toMatch(/chat-a|chat-b|same-user/u);
+    });
+
+    it("keeps an explicit session on a raw ChatGPT write", async () => {
+      const { bodies, remember } = await connectWriter();
+      await remember({ "openai/session": "chat-a" }, "chosen");
+      expect(bodies).toEqual([{ content: "fact\n\nharness: chatgpt", sessionId: "chosen" }]);
+    });
+
     it("keys a stdio client's session on the git root", async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "agntn-memory-meta-")));
       mkdirSync(join(root, "src"));
       execFileSync("git", ["init", "-q", root]);
       try {
-        const { bodies } = await remember(createMcpServer({ cwd: join(root, "src") }), codexMeta);
+        const { bodies, remember } = await connectWriter({ cwd: join(root, "src") });
+        await remember(codexMeta);
 
         expect(bodies[0]?.sessionId).toBe(memorySessionId("codex", root, "thread-1"));
       } finally {
@@ -934,12 +962,15 @@ describe("memory MCP server", () => {
       }
     });
 
-    it("says so when a write has no session to carry", async () => {
-      const { bodies, text } = await remember(createMcpServer(), {
-        sessionId: "unknown-client",
-        threadId: "unknown-client",
-        "ai.opencode/sessionID": " ",
-      });
+    it.each([
+      undefined,
+      { sessionId: "unknown-client", threadId: "unknown-client", "ai.opencode/sessionID": " " },
+      { "openai/subject": "same-user" },
+      { "openai/session": " \t " },
+      { "openai/session": { id: "chat-a" } },
+    ])("reports a sessionless write for metadata %j", async (meta) => {
+      const { bodies, remember } = await connectWriter();
+      const text = await remember(meta);
 
       expect(bodies).toEqual([{ content: "fact" }]);
       expect(text.split("\n").at(-1)).toBe(
@@ -949,7 +980,8 @@ describe("memory MCP server", () => {
 
     it("keeps the harness the environment names over the one in _meta", async () => {
       vi.stubEnv("AGNTN_MEMORY_FIELDS", '{"harness":"hub"}');
-      const { bodies } = await remember(createMcpServer(), codexMeta);
+      const { bodies, remember } = await connectWriter();
+      await remember(codexMeta);
 
       expect(bodies[0]?.content).toBe("fact\n\nharness: hub");
     });
