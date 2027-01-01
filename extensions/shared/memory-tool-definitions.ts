@@ -503,7 +503,7 @@ function memoryToolSpecs(options: MemoryToolOptions): readonly MemoryToolSpec[] 
       snippet: "Ingest conversation messages into agent memory.",
       guidelines: [
         "Use for conversation history; use memory_remember for one explicit memory.",
-        "Ingesting the same messages again runs extraction again and supersedes what it extracted before, so read the ids from memory_list afresh afterwards.",
+        "Ingesting the same messages again can supersede earlier memories. Check memory_list for the current ids after extraction.",
       ],
       operation: "ingest",
     },

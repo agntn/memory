@@ -35,16 +35,17 @@ What a run against the live Cloudflare Agent Memory API did. Keep the date where
 
 ## Supersession
 
-- A fact or instruction remembered on the topic of an existing one supersedes it: the older record leaves the listing and recall the moment the newer one is stored, stays readable by id, and has its `updatedAt` moved to the newer record's `createdAt`.
+- Cloudflare decides whether a new fact or instruction matches an older one's topic. When it supersedes the older record, that record leaves the listing and recall. You can still read it by id. Its `updatedAt` moves to the new record's `createdAt`.
 - `remember` answers with the new record alone and never names what it superseded. The first read by id after the write, about half a second later, already showed the moved `updatedAt`.
 - A recall of the new content just before the write held the memory that write then superseded. Measured 2026-11-17 on all 13 supersessions that 14 rewrites caused, ranked first among memories in the 5 where the rank was read.
 - The listing still shows the newer record, and its `createdAt` equals the older one's moved `updatedAt` to the millisecond. A listing from a cursor one minute earlier named the right successor in all 3 supersessions of one run on 2026-11-20. Once deleted, it named none.
-- A memory that corrects an older fact on its topic supersedes it like any other newer fact, so the older one leaves recall. Measured 2026-11-23 on one correction.
-- The same content remembered twice is two records with the first superseded.
+- One correction on 2026-11-23 superseded the old fact. In [#244](https://github.com/agntn/memory/issues/244), the same PR was both ready to merge and merged. The listing and recall still returned both facts in the same profile. The first record's `updatedAt` hadn't moved.
+- Need to correct a specific record? Don't rely on a topic match. Pass `oldMemoryId` to `memory_supersede`. It reads back the replacement. If this write superseded the old record, it stays as history. Otherwise the tool waits for recall to find the replacement and checks the old id again before deleting it. A late match saves the history too.
+- Remembering identical content twice produced two records. The second superseded the first.
 - Events accumulate.
 - Deleting the newest version does not bring back the one it superseded.
 - A session delete removes superseded memories the listing does not show.
-- Ingesting the same messages again runs extraction again, and each extracted fact or instruction supersedes the stored version on its topic, so the listed ids change while the count can stay the same.
+- Ingesting the same messages again reruns extraction. New facts and instructions can supersede earlier ones. Same count, different ids.
 
 ## Recall
 
