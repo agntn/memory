@@ -12,7 +12,7 @@
  * export map, or a dist layout the self-reference cannot resolve surfaces here
  * and nowhere else.
  *
- * Run: pnpm test:packed
+ * Run: pnpm test:packed. Add --omp to check skill discovery with Bun, as CI does.
  */
 
 import assert from "node:assert/strict";
@@ -22,6 +22,11 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import {
+  DefaultPackageManager,
+  loadSkillsFromDir,
+  SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -136,6 +141,40 @@ async function registerPacked(extensionPath, api) {
   return tools;
 }
 
+async function checkPackedSkills(packageRoot) {
+  const manager = new DefaultPackageManager({
+    cwd: packageRoot,
+    agentDir: packageRoot,
+    settingsManager: SettingsManager.inMemory(),
+  });
+  const resources = await manager.resolveExtensionSources([packageRoot]);
+  const enabled = new Set(resources.skills.filter((s) => s.enabled).map((s) => s.path));
+  const dir = path.join(packageRoot, "skills");
+  const { skills, diagnostics } = loadSkillsFromDir({ dir, source: packageRoot });
+  assert.deepEqual(diagnostics, []);
+  assert.deepEqual(skills.map((skill) => skill.name).sort(), [
+    "memory-recall",
+    "memory-remember",
+    "memory-supersede",
+  ]);
+  for (const skill of skills) {
+    const file = path.join("skills", skill.name, "SKILL.md");
+    assert.equal(skill.filePath, path.join(packageRoot, file));
+    assert.ok(enabled.has(skill.filePath), `Pi didn't enable ${file}`);
+    assert.equal(
+      await readFile(skill.filePath, "utf8"),
+      await readFile(path.join(root, file), "utf8"),
+    );
+  }
+  if (process.argv.includes("--omp")) {
+    const entrypoint = path.join(packageRoot, "extensions/omp/memory.ts");
+    const omp = JSON.parse(run("bun", ["test/discover-omp-skills.mjs", packageRoot, entrypoint]));
+    const pi = skills.map((skill) => [skill.name, skill.filePath, skill.description]);
+    const byName = ([a], [b]) => a.localeCompare(b);
+    assert.deepEqual(omp.sort(byName), pi.sort(byName));
+  }
+}
+
 const temporaryRoot = await mkdtemp(path.join(root, ".memory-packed-test-"));
 try {
   // pnpm pack runs prepack, so the tarball always carries a fresh build.
@@ -160,6 +199,8 @@ try {
     assert.ok(existsSync(path.join(packageRoot, entry)), `packed tarball is missing ${entry}`);
   }
   const manifest = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
+  assert.deepEqual(manifest.pi.skills, ["./skills"]);
+  await checkPackedSkills(packageRoot);
   assert.deepEqual(
     hostProvidedPackages.filter((name) => name in (manifest.dependencies ?? {})),
     [],

@@ -22,7 +22,8 @@
     "dist",
     "extensions/shared",
     "extensions/pi",
-    "extensions/omp"
+    "extensions/omp",
+    "skills"
   ],
   "type": "module",
   "sideEffects": false,
@@ -119,6 +120,9 @@
   "pi": {
     "extensions": [
       "./extensions/pi/memory.ts"
+    ],
+    "skills": [
+      "./skills"
     ]
   }
 }
