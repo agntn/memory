@@ -167,9 +167,11 @@ async function checkPackedSkills(packageRoot) {
     );
   }
   if (process.argv.includes("--omp")) {
-    const omp = JSON.parse(run("bun", ["test/discover-omp-skills.mjs", dir]));
+    const entrypoint = path.join(packageRoot, "extensions/omp/memory.ts");
+    const omp = JSON.parse(run("bun", ["test/discover-omp-skills.mjs", packageRoot, entrypoint]));
     const pi = skills.map((skill) => [skill.name, skill.filePath, skill.description]);
-    assert.deepEqual(omp.sort(), pi.sort());
+    const byName = ([a], [b]) => a.localeCompare(b);
+    assert.deepEqual(omp.sort(byName), pi.sort(byName));
   }
 }
 
