@@ -33,6 +33,7 @@ result=$(memory supersede "${scope[@]}" --old-memory-id "$id" \
 jq '{oldMemoryId, oldMemoryDeleted, newId: .newMemory.id}' <<<"$result"
 newId=$(jq -er .newMemory.id <<<"$result")
 memory get "${scope[@]}" --memory-id "$newId"
+set +e
 memory recall-wait "${scope[@]}" --memory-id "$newId" --query "$query"
 ```
 

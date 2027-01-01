@@ -21,17 +21,16 @@ memory namespace-get --namespace "${namespace:?Set namespace first}" --json |
   jq -e --arg ns "$namespace" '.name == $ns'
 profile="skill-demo-$(node -p 'crypto.randomUUID()')"
 printf 'Test profile: %s/%s\n' "$namespace" "$profile"
-cursor=()
+cursor=''
 while true; do
-  page=$(memory profile-list --namespace "$namespace" "${cursor[@]}" --json)
+  page=$(memory profile-list --namespace "$namespace" ${cursor:+--cursor "$cursor"} --json)
   jq -e --arg p "$profile" 'all(.profiles[]; .name != $p)' <<<"$page"
-  next=$(jq -r '.cursor // empty' <<<"$page")
-  [[ -n $next ]] || break
-  cursor=(--cursor "$next")
+  cursor=$(jq -r '.cursor // empty' <<<"$page")
+  [[ -n $cursor ]] || break
 done
 ```
 
-For an existing profile, look for its exact name instead. A typo can give you a perfectly good write in a brand new profile.
+For an existing profile, look for its exact name instead. A typo can give you a perfectly good write in the wrong profile.
 
 ## Write once
 
@@ -43,6 +42,7 @@ query='Where does the Acorn team meet?'
 id=$(memory remember "${scope[@]}" --content 'The Acorn team meets in room 12.' --json | jq -er .id)
 printf 'Stored ID: %s\n' "$id"
 memory get "${scope[@]}" --memory-id "$id"
+set +e
 memory recall-wait "${scope[@]}" --memory-id "$id" --query "$query"
 ```
 
