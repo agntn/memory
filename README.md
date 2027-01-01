@@ -104,6 +104,8 @@ const page = await profile.index!.newest({ type: "fact", limit: 25 });
 
 Run `sync()` once per batch in a background job until `caughtUp` is true. D1 keeps the checkpoint. Retry a failed batch the same way. The next call after completion starts a fresh pass. Schedule regular passes to pick up outside writes, asynchronous extraction and supersessions. Only a complete pass removes entries missing from the source.
 
+No session is a useful filter, too. Call `newest({ sessionId: null })` for memories without one. Leave out `sessionId` and both kinds share the page.
+
 `caughtUp` describes the last scan, not a live check. A local write or delete marks the index dirty. `newest()` can show partial results during a scan. Keep the same filters (`type`, `sessionId`) when passing `page.cursor` to the next call. Ties go by descending ID. Ordinary `profile.list()` still starts with the oldest memories.
 
 D1 holds IDs, types, sessions and timestamps, no content or summaries. Authorize the profile before opening it. Read content with `profile.get(id)` only when needed. Even a superseded record can answer by ID.

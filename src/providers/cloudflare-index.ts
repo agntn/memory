@@ -12,6 +12,11 @@ import {
 
 type Entry = Omit<MemoryListEntry, "summary">;
 
+export type MemoryIndexListOptions = Omit<ListOptions, "sessionId"> & {
+  /** Omit to include every session. Pass null for memories with no session. */
+  sessionId?: string | null;
+};
+
 export interface MemoryIndexPage {
   memories: Entry[];
   cursor?: string;
@@ -26,7 +31,7 @@ export type MemoryIndexSyncOptions = AbortOptions & {
 };
 
 export interface IndexedMemories {
-  newest(options?: ListOptions): Promise<MemoryIndexPage>;
+  newest(options?: Readonly<MemoryIndexListOptions>): Promise<MemoryIndexPage>;
   sync(options?: MemoryIndexSyncOptions): Promise<{ caughtUp: boolean }>;
   stored(memory: Memory): Promise<void>;
   invalidate(): Promise<void>;
@@ -69,11 +74,11 @@ function metadata(entry: Readonly<Entry>) {
   ];
 }
 
-function pageQuery(options: Readonly<ListOptions>) {
+function pageQuery(options: Readonly<MemoryIndexListOptions>) {
   const conditions = [scope];
-  const params: (number | string)[] = [];
+  const params: (number | string | null)[] = [];
   if (options.sessionId !== undefined) {
-    conditions.push("session_id = ?");
+    conditions.push("session_id IS ?");
     params.push(options.sessionId);
   }
   if (options.type !== undefined) {
@@ -206,7 +211,7 @@ export function createCloudflareMemoryIndex<Statement>(
       return { caughtUp: !page.cursor && (await scan())?.revision === revision };
     }
 
-    async function newest(options: ListOptions): Promise<MemoryIndexPage> {
+    async function newest(options: Readonly<MemoryIndexListOptions>): Promise<MemoryIndexPage> {
       assertListOptions(options, MAX_BINDING_LIST_LIMIT);
       const { where, params } = pageQuery(options);
       const limit = options.limit ?? 25;

@@ -53,6 +53,7 @@ export type {
   CloudflareProfileRegistry,
   CloudflareMemoryIndex,
   IndexedMemories,
+  MemoryIndexListOptions,
   MemoryIndexPage,
   MemoryIndexSyncOptions,
 } from "./providers/index.ts";
