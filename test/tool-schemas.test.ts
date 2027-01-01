@@ -16,6 +16,7 @@ import {
 } from "../extensions/shared/memory-tools.ts";
 import { cloudflareMemoryLimits } from "../src/index.ts";
 import { createMcpServer } from "../src/mcp.ts";
+import { createMemoryTools } from "../src/tools.ts";
 import { version } from "../src/version.ts";
 
 /** OMP's host `Type.Unsafe` emits the JSON Schema it gets; standalone omptype shares one object. */
@@ -134,6 +135,13 @@ const sharedToolSchemas: Record<keyof typeof memoryToolMeta, unknown> = {
 };
 
 describe("tool schemas", () => {
+  it("requires both parts of the scope for memory_list", () => {
+    const list = createMemoryTools().find((tool) => tool.name === "memory_list");
+    const required = list?.input.required;
+    const scope: typeof required = ["namespace", "profile"];
+    expect(new Set(required)).toEqual(new Set(scope));
+  });
+
   it("publishes the bounds the Cloudflare provider enforces", () => {
     expect(MAX_TOOL_PROFILE_CHARACTERS).toBe(cloudflareMemoryLimits.profileNameCharacters);
     expect(MAX_TOOL_SESSION_ID_CHARACTERS).toBe(cloudflareMemoryLimits.sessionIdCharacters);
