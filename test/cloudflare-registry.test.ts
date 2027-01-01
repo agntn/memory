@@ -367,6 +367,22 @@ it("repairs a committed write after a D1 failure without repeating the binding w
   expect((await index.newest()).memories).toMatchObject([{ id: "new" }]);
   expect(profile.remember).toHaveBeenCalledTimes(1);
 });
+
+it("runs one batch per migration when the registry and index start on the same client", async () => {
+  using db = new DatabaseSync(":memory:");
+  const client = d1(db);
+  const batches = vi.spyOn(client, "batch");
+  const registry = createCloudflareProfileRegistry("support", client);
+  const index = createCloudflareMemoryIndex("support", client).open("alice", worker().profile);
+  await Promise.all([registry.register("alice"), index.newest()]);
+  expect(batches).toHaveBeenCalledTimes((await readMigrations()).length);
+  expect((await registry.listProfiles()).profiles.map(({ name }) => name)).toEqual(["alice"]);
+
+  db.exec("UPDATE agntn_memory_migrations SET checksum = 'changed'");
+  const next = createCloudflareProfileRegistry("support", client);
+  await expect(next.listProfiles()).rejects.toThrow("changed after it was applied");
+});
+
 it("migrates once when two Workers start together, without touching the app's history", async () => {
   using db = new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE d1_migrations (name TEXT PRIMARY KEY);
