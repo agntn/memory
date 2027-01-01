@@ -159,14 +159,16 @@ export function createCloudflareMemoryIndex<Statement>(
       );
     }
 
-    async function checkpoint(restart = false) {
+    async function checkpoint({ restart, signal }: MemoryIndexSyncOptions) {
       if (restart) {
         const revision = crypto.randomUUID();
         await db.run(dirty, [...key, revision]);
         return { cursor: undefined, generation: crypto.randomUUID(), revision };
       }
+      const existing = await scan();
+      signal?.throwIfAborted();
       const before =
-        (await scan()) ??
+        existing ??
         (
           await db.all<Scan>(
             `INSERT INTO agntn_memory_scans (namespace, profile, revision) VALUES (?, ?, ?)
@@ -184,7 +186,8 @@ export function createCloudflareMemoryIndex<Statement>(
       const { limit = 100, signal } = options;
       assertListOptions({ limit }, MAX_BINDING_LIST_LIMIT);
       await ready(signal);
-      const before = await checkpoint(options.restart);
+      const before = await checkpoint(options);
+      signal?.throwIfAborted();
       if (!before) return { caughtUp: false };
       const { generation, cursor } = before;
       const page = await source.list({ limit, cursor, signal });
