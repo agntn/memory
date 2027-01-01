@@ -258,6 +258,37 @@ it("isolates record, session and profile deletion by both namespace and profile"
   }
 });
 
+it("revokes a pending page even if the restarted scan fails on its first read", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { provider, profile } = indexedWorker(db);
+  const index = (await provider.getProfile("alice")).index!;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  profile.list
+    .mockResolvedValueOnce({ memories: [record], cursor: "old" })
+    .mockImplementationOnce(async () => {
+      started.resolve();
+      await release.promise;
+      return { memories: [] };
+    })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ memories: [{ ...record, id: "recovered" }] });
+  await index.sync();
+  const pending = index.sync();
+  await started.promise;
+  await expect(index.sync({ restart: true })).rejects.toThrow("offline");
+  release.resolve();
+  expect(await pending).toEqual({ caughtUp: false });
+  await index.sync();
+  expect(profile.list.mock.calls.map(([options]) => options?.cursor)).toEqual([
+    undefined,
+    "old",
+    undefined,
+    undefined,
+  ]);
+  expect(await index.newest()).toMatchObject({ caughtUp: true, memories: [{ id: "recovered" }] });
+});
+
 it("discards a source page that arrives after profile deletion", async () => {
   using db = new DatabaseSync(":memory:");
   const { provider, profile } = indexedWorker(db);

@@ -155,13 +155,18 @@ export function createCloudflareMemoryIndex<Statement>(
     }
 
     async function checkpoint(restart = false) {
+      const revision = crypto.randomUUID();
+      if (restart) {
+        await db.run(dirty, [...key, revision]);
+        return { cursor: undefined, generation: crypto.randomUUID(), revision };
+      }
       await db.run(
         `INSERT OR IGNORE INTO agntn_memory_scans (namespace, profile, revision) VALUES (?, ?, ?)`,
-        [...key, crypto.randomUUID()],
+        [...key, revision],
       );
       const before = await scan();
       if (!before) return undefined;
-      const cursor = restart ? undefined : (before.cursor ?? undefined);
+      const cursor = before.cursor ?? undefined;
       const generation = cursor && before.generation ? before.generation : crypto.randomUUID();
       return { cursor, generation, revision: before.revision };
     }
