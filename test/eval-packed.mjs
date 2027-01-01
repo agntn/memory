@@ -12,7 +12,7 @@
  * export map, or a dist layout the self-reference cannot resolve surfaces here
  * and nowhere else.
  *
- * Run: pnpm test:packed
+ * Run: pnpm test:packed. Add --omp to check skill discovery with Bun, as CI does.
  */
 
 import assert from "node:assert/strict";
@@ -149,10 +149,8 @@ async function checkPackedSkills(packageRoot) {
   });
   const resources = await manager.resolveExtensionSources([packageRoot]);
   const enabled = new Set(resources.skills.filter((s) => s.enabled).map((s) => s.path));
-  const { skills, diagnostics } = loadSkillsFromDir({
-    dir: path.join(packageRoot, "skills"),
-    source: packageRoot,
-  });
+  const dir = path.join(packageRoot, "skills");
+  const { skills, diagnostics } = loadSkillsFromDir({ dir, source: packageRoot });
   assert.deepEqual(diagnostics, []);
   assert.deepEqual(skills.map((skill) => skill.name).sort(), [
     "memory-recall",
@@ -167,6 +165,11 @@ async function checkPackedSkills(packageRoot) {
       await readFile(skill.filePath, "utf8"),
       await readFile(path.join(root, file), "utf8"),
     );
+  }
+  if (process.argv.includes("--omp")) {
+    const omp = JSON.parse(run("bun", ["test/discover-omp-skills.mjs", dir]));
+    const pi = skills.map((skill) => [skill.name, skill.filePath, skill.description]);
+    assert.deepEqual(omp.sort(), pi.sort());
   }
 }
 
