@@ -32,11 +32,15 @@ If the host supports `background: true` and returns a `jobId`, use `memory_job_s
 - Pass `newMemory.id` to `memory_get` as `memoryId` and compare the content. `oldMemoryDeleted: false` means Cloudflare kept the original as history. Otherwise the tool verified recall before deleting it.
 - To check visibility even when the original became history, call `memory_recall_wait` with the new `memoryId` and the same English `query`. If only this wait fails, retry the wait. Don't book a third room.
 
-Copies don't update themselves. Where supported, include authorized `copies` in the original correction, each with its own `namespace`, `profile` and `oldMemoryId`. Omit a copy's ID only if it has a source line from `copySource: true`. Missing or ambiguous matches stop the write. Later failures can leave some profiles updated. Check each outcome separately.
+Copies don't update themselves. Where supported, include authorized `copies` in the original correction, each with its own `namespace`, `profile` and `oldMemoryId`. Omit a copy's ID only if it has a source line from `copySource: true`. Missing or ambiguous matches stop the write. On success, check each `target` and its new `id` in `records`.
 
-## Recover without writing again
+## Recover without repeating the main write
 
-If verification failed after storage, keep both IDs. Read the replacement and compare the content. Use `memory_supersession_resume` in that profile with `oldMemoryId`, `replacementMemoryId` and the original `content` and `query`. It can still delete the old record. If the deletion outcome is unknown, check the old ID before doing anything else. A server error alone doesn't prove deletion.
+If the deletion outcome is unknown, check the old ID before doing anything else. A server error alone doesn't prove deletion.
+
+If verification failed after storage, keep both IDs. Read the replacement and compare the content. Use `memory_supersession_resume` in that profile with `oldMemoryId`, `replacementMemoryId` and the original `content` and `query`. It can still delete the old record.
+
+If a copy fails, leave the main record alone. Check each failed profile separately. Resume a stored replacement with that copy's IDs. Only if the replacement is confirmed missing, call `memory_supersede` in that profile without `copies` or `copySource`. Preserve any source line the error gives for `content`.
 
 ## CLI alternative
 

@@ -34,7 +34,9 @@ If the host offers `background: true` for the write or wait, a `jobId` is a tick
 2. In that profile, call `memory_recall_wait` with the same `memoryId` and the English `query` you'll use later, such as `Where does the Acorn team meet?`. Success means that exact ID appeared among the candidates.
 3. A timeout doesn't undo the write. Retry only the wait. Lost the receipt? Check `memory_list` and read likely matches by ID before considering another write.
 
-Need the fact elsewhere too? Where supported, include `copies` in the original call with additional authorized namespace and profile pairs. `copySource: true` marks their origin. Copies get their own IDs and don't follow later edits. After a partial write, retry only the missing destinations.
+Need the fact elsewhere too? Where supported, include `copies` in the original call with additional authorized namespace and profile pairs. `copySource: true` marks their origin. Match each `id` in `records` to its `target`. Copies don't follow later edits.
+
+If a copy fails, don't repeat the main write. Check `memory_list` in each failed profile and verify likely matches with `memory_get`. For each confirmed gap, call `memory_remember` once in that profile without `copies` or `copySource`. If the error gives a source line, append it to `content` exactly as shown.
 
 ## CLI alternative
 
