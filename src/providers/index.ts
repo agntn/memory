@@ -21,6 +21,7 @@ export {
   createCloudflareMemoryIndex,
   type CloudflareMemoryIndex,
   type IndexedMemories,
+  type MemoryIndexListOptions,
   type MemoryIndexPage,
   type MemoryIndexSyncOptions,
 } from "./cloudflare-index.ts";

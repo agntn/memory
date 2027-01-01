@@ -14,7 +14,11 @@ import {
 import type { CredentialSource } from "@agntn/credentials";
 import { confirmStoredProfile, MemoryProfile, MemoryProvider } from "../memory.ts";
 import { isUnknownRecord } from "../type-guards.ts";
-import type { CloudflareMemoryIndex, IndexedMemories } from "./cloudflare-index.ts";
+import type {
+  CloudflareMemoryIndex,
+  IndexedMemories,
+  MemoryIndexListOptions,
+} from "./cloudflare-index.ts";
 import type { CloudflareProfileRegistry } from "./cloudflare-registry.ts";
 import type {
   AbortOptions,
@@ -340,7 +344,10 @@ function assertListLimit(limit: number | undefined, maximum: number): void {
   }
 }
 
-export function assertListOptions(options: ListOptions, maximum: number): void {
+export function assertListOptions(
+  options: Readonly<MemoryIndexListOptions>,
+  maximum: number,
+): void {
   assertListLimit(options.limit, maximum);
   assertSessionId(options.sessionId);
   if (

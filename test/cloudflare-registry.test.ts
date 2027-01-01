@@ -113,6 +113,29 @@ function indexedWorker(db: DatabaseSync, namespace = "support") {
   return { binding, profile, provider };
 }
 
+it("pages memories without a session separately from a session named null", async () => {
+  using db = new DatabaseSync(":memory:");
+  const { profile, provider } = indexedWorker(db);
+  const index = (await provider.getProfile("alice")).index!;
+  profile.list.mockResolvedValue({
+    memories: [
+      { ...record, id: "a", sessionId: null },
+      { ...record, id: "b", sessionId: "null" },
+      { ...record, id: "c", sessionId: null, type: "event" },
+      { ...record, id: "d", sessionId: null },
+    ],
+  });
+  await index.sync();
+  const filter = { sessionId: null, type: "fact", limit: 1 } as const;
+  const first = await index.newest(filter);
+  expect(first.memories.map(({ id }) => id)).toEqual(["d"]);
+  const last = await index.newest({ ...filter, cursor: first.cursor });
+  expect(last.memories.map(({ id }) => id)).toEqual(["a"]);
+  expect(last.cursor).toBeUndefined();
+  expect((await index.newest({ sessionId: "null" })).memories.map(({ id }) => id)).toEqual(["b"]);
+  expect((await index.newest()).memories.map(({ id }) => id)).toEqual(["d", "c", "b", "a"]);
+});
+
 it("pages filtered metadata newest first across a timestamp tie and a new write", async () => {
   using db = new DatabaseSync(":memory:");
   const { profile, provider } = indexedWorker(db);
